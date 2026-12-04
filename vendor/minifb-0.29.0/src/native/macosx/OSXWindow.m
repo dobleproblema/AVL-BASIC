@@ -164,6 +164,53 @@
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
+- (void)sendEvent:(NSEvent *)event {
+    // AppKit can rebuild the view hierarchy when switching the window style.
+    // Capture button state here so it does not depend on the frame view
+    // remaining in the mouse responder chain after that transition.
+    if (shared_data && event.window == self) {
+        int button = -1;
+        bool pressed = false;
+        switch (event.type) {
+            case NSEventTypeLeftMouseDown: pressed = true; button = 0; break;
+            case NSEventTypeLeftMouseUp: button = 0; break;
+            case NSEventTypeRightMouseDown: pressed = true; button = 2; break;
+            case NSEventTypeRightMouseUp: button = 2; break;
+            case NSEventTypeOtherMouseDown:
+            case NSEventTypeOtherMouseUp:
+                if (event.buttonNumber == 3 || event.buttonNumber == 4) {
+                    button = (int)event.buttonNumber;
+                    pressed = event.type == NSEventTypeOtherMouseDown;
+                }
+                break;
+            default: break;
+        }
+        if (button >= 0) {
+            if (!pressed) {
+                // Releases can arrive after the pointer has left the canvas.
+                shared_data->mouse_state[button] = 0;
+            } else {
+                NSView* view = (NSView*)metal_view;
+                NSPoint point = [view convertPoint:event.locationInWindow fromView:nil];
+                if (self.isKeyWindow && view.window == self &&
+                    NSMouseInRect(point, view.bounds, view.isFlipped)) {
+                    shared_data->mouse_state[button] = 1;
+                }
+            }
+        }
+    }
+    [super sendEvent:event];
+}
+
+- (void)resignKeyWindow {
+    if (shared_data) {
+        memset(shared_data->mouse_state, 0, sizeof(shared_data->mouse_state));
+    }
+    [super resignKeyWindow];
+}
+
+///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+
 - (void)mainWindowChanged:(NSNotification *)note {
     void* window = [note object];
 

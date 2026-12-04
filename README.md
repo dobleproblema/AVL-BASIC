@@ -243,10 +243,12 @@ XWayland. See `README-FIRST.txt` in the package for details. On older Linux
 distributions you can build from source.
 
 For a Mac with Apple silicon, download `avl-basic-*-macos-arm64.tar.gz` from
-the same release page. Extract it and run `./avl-basic` from Terminal in the
-extracted folder. The executable targets macOS 11.0 or later and was tested
-on a MacBook Neo running macOS 27. It is signed ad hoc and has no Apple
-notarization. If macOS blocks the first launch, verify the archive against the
+the same release page. Extract it and double-click `Abrir AVL BASIC.command`
+in Finder. The launcher opens Terminal in the extracted folder. You can also
+open Terminal yourself and run `./avl-basic` from that folder. The executable
+targets macOS 11.0 or later and was tested on a MacBook Neo running macOS 27.
+It is signed ad hoc and has no Apple notarization. If macOS blocks the first
+launch, verify the archive against the
 release's `SHA256SUMS`, then choose **Open Anyway** under **System Settings →
 Privacy & Security**. [Apple Support instructions](https://support.apple.com/en-us/102445)
 

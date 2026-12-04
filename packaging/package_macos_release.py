@@ -25,6 +25,11 @@ TARGET = "aarch64-apple-darwin"
 MACOS_BUILD_VERSION = 0x32
 CODE_SIGNATURE = 0x1D
 DYLIB_LOAD_COMMANDS = {0xC, 0x80000018, 0x8000001F, 0x20, 0x80000023}
+FINDER_LAUNCHER = "Abrir AVL BASIC.command"
+LAUNCHER_SCRIPT = b"""#!/bin/sh
+CDPATH= cd -- "$(/usr/bin/dirname -- "$0")" || exit 1
+exec ./avl-basic "$@"
+"""
 
 
 def deployment_target(binary: Path) -> str:
@@ -115,8 +120,11 @@ def write_first_readmes(stage: Path, version: str, minimum: str) -> None:
 
 Deployment target recorded in the executable is macOS {minimum}.
 
-Extract the archive. Open Terminal, type cd followed by a space, drag the
-extracted folder into Terminal and press Return. Run this command there.
+Extract the archive and double-click {FINDER_LAUNCHER} in Finder.
+It opens AVL BASIC in Terminal in the extracted folder.
+
+To start it directly from Terminal, type cd followed by a space, drag the
+extracted folder into Terminal and press Return. Run the following command.
 
     ./avl-basic
 
@@ -128,9 +136,10 @@ Keep the samples folder together with the executable so relative asset paths
 resolve. The package uses macOS desktop graphics and system audio.
 
 The executable carries an ad hoc signature and is distributed without Apple
-notarization. If Gatekeeper blocks it on first launch, verify the archive
-against the release SHA256SUMS. For a trusted download, retry using
-System Settings > Privacy & Security > Open Anyway after the blocked launch.
+notarization. If Gatekeeper blocks the launcher or the executable on first
+use, verify the archive against the release SHA256SUMS. For a trusted
+download, use System Settings > Privacy & Security > Open Anyway after the
+blocked launch.
 https://support.apple.com/en-us/102445
 
 README.html includes the project overview and gallery. Open MANUAL.html for
@@ -144,8 +153,11 @@ Spanish quick-start instructions. COPYING and LICENSES contain license notices.
 
 La versión mínima indicada en el ejecutable es macOS {minimum}.
 
-Descomprime el archivo. Abre Terminal, escribe cd seguido de un espacio,
-arrastra la carpeta descomprimida a Terminal y pulsa Intro. Ejecuta allí.
+Descomprime el archivo y haz doble clic en {FINDER_LAUNCHER} en Finder.
+AVL BASIC se abre en Terminal en la carpeta descomprimida.
+
+Para arrancar directamente desde Terminal, escribe cd seguido de un espacio,
+arrastra la carpeta descomprimida a Terminal y pulsa Intro. Ejecuta el comando.
 
     ./avl-basic
 
@@ -157,9 +169,10 @@ Mantén la carpeta samples junto al ejecutable para que funcionen las rutas
 relativas de los recursos. El paquete utiliza los gráficos y el audio de macOS.
 
 El ejecutable tiene firma ad hoc y se distribuye sin notarización de Apple.
-Si Gatekeeper lo bloquea al abrirlo por primera vez, verifica el archivo con
-el SHA256SUMS de la versión. Si confías en la descarga, tras el intento
-bloqueado ve a Ajustes del Sistema > Privacidad y seguridad > Abrir igualmente.
+Si Gatekeeper bloquea el lanzador o el ejecutable en el primer intento,
+verifica el archivo con el SHA256SUMS de la versión. Si confías en la
+descarga, tras el intento bloqueado ve a Ajustes del Sistema > Privacidad y
+seguridad > Abrir igualmente.
 https://support.apple.com/es-es/102445
 
 README.html incluye la presentación del proyecto y la galería. Abre
@@ -192,6 +205,7 @@ def build_package(binary: Path, receipt: Path | None = None) -> Path:
         stage = temporary / package_name
         stage.mkdir()
         copy_release_binary(ReleaseBinary(binary, digest), stage / "avl-basic")
+        (stage / FINDER_LAUNCHER).write_bytes(LAUNCHER_SCRIPT)
         for name in ("COPYING", "LICENSES"):
             shutil.copy2(ROOT / name, stage / name)
         copy_tree(ROOT / "samples", stage / "samples")
@@ -200,11 +214,12 @@ def build_package(binary: Path, receipt: Path | None = None) -> Path:
         write_first_readmes(stage, version, minimum)
 
         executable = f"{package_name}/avl-basic"
+        launcher = f"{package_name}/{FINDER_LAUNCHER}"
 
         def archive_permissions(info: tarfile.TarInfo) -> tarfile.TarInfo:
             info.uid = info.gid = 0
             info.uname = info.gname = ""
-            info.mode = 0o755 if info.isdir() or info.name == executable else 0o644
+            info.mode = 0o755 if info.isdir() or info.name in (executable, launcher) else 0o644
             return info
 
         pending = temporary / archive_path.name
@@ -217,6 +232,12 @@ def build_package(binary: Path, receipt: Path | None = None) -> Path:
             with archive.extractfile(member) as archived_binary:
                 if hashlib.file_digest(archived_binary, "sha256").hexdigest() != digest:
                     raise ValueError("The archived executable differs from the verified binary")
+            member = archive.getmember(launcher)
+            if not member.isfile() or member.mode != 0o755:
+                raise ValueError(f"The archive does not contain an executable {FINDER_LAUNCHER}")
+            with archive.extractfile(member) as archived_launcher:
+                if archived_launcher.read() != LAUNCHER_SCRIPT:
+                    raise ValueError("The archived Finder launcher differs from the generated script")
             for name in (
                 "README-FIRST.txt", "LEEME.txt", "README.html", "MANUAL.html",
                 "MANUAL.es.html", "COPYING", "LICENSES", "samples/g-jelly.bas",

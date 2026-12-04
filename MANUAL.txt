@@ -57,7 +57,7 @@ Requirements
 Installation by system
 - Windows: download the latest `avl-basic-*-windows-x64.zip` from GitHub Releases, extract it, and run `avl-basic.exe`.
 - Linux: download `avl-basic-*-linux-x64.tar.gz` from GitHub Releases, extract it, and run `./avl-basic` from a terminal in that folder. On older distributions, build from source with `cargo build --release`.
-- macOS: download `avl-basic-*-macos-arm64.tar.gz` from GitHub Releases. Extract it and run `./avl-basic` from Terminal in that folder. The executable is signed ad hoc and has no Apple notarization. If macOS blocks the first launch, verify the archive against the release's `SHA256SUMS`, then select Open Anyway in System Settings under Privacy & Security. See Apple Support at https://support.apple.com/en-us/102445.
+- macOS: download `avl-basic-*-macos-arm64.tar.gz` from GitHub Releases. Extract it and double-click `Abrir AVL BASIC.command` in Finder. You can also run `./avl-basic` from Terminal in the extracted folder. The executable is signed ad hoc and has no Apple notarization. If macOS blocks the first launch, verify the archive against the release's `SHA256SUMS`, then select Open Anyway in System Settings under Privacy & Security. See Apple Support at https://support.apple.com/en-us/102445.
 - Linux desktop integration: after building, run `sh packaging/install_linux_desktop.sh`. This installs the executable, the application icon and an AVL BASIC launcher for the current user, without requiring root permissions. The graphics window also obtains the same embedded icon under X11.
 
 Quick check
