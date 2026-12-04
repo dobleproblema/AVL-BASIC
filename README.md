@@ -242,13 +242,13 @@ binary requires glibc 2.39 or later and `libasound.so.2`; graphics use X11 or
 XWayland. See `README-FIRST.txt` in the package for details. On older Linux
 distributions you can build from source.
 
-For a Mac with Apple silicon, download `avl-basic-*-macos-arm64.tar.gz` from
-the same release page. Extract it and double-click `Abrir AVL BASIC.command`
-in Finder. The launcher opens Terminal in the extracted folder. You can also
-open Terminal yourself and run `./avl-basic` from that folder. The executable
-targets macOS 11.0 or later and was tested on a MacBook Neo running macOS 27.
-It is signed ad hoc and has no Apple notarization. If macOS blocks the first
-launch, verify the archive against the
+For a Mac with Apple silicon, download `avl-basic-*-macos-arm64.zip` from
+[GitHub Releases](https://github.com/dobleproblema/AVL-BASIC/releases/latest)
+and double-click the ZIP in Finder to extract it. It contains the standalone
+`avl-basic` interpreter and a launcher with the AVL BASIC icon. The
+interpreter targets macOS 11.0 or later. It is signed ad hoc and distributed
+without Apple notarization. macOS may ask you to approve the launcher and
+interpreter separately. If a launch is blocked, verify the ZIP against the
 release's `SHA256SUMS`, then choose **Open Anyway** under **System Settings →
 Privacy & Security**. [Apple Support instructions](https://support.apple.com/en-us/102445)
 
@@ -280,7 +280,10 @@ avl-basic.exe
 avl-basic.exe samples\g-old-school.bas
 ```
 
-With the Linux or macOS package, open a terminal in the extracted folder:
+On macOS, double-click `AVL BASIC.command` in Finder to open AVL BASIC
+in Terminal with the extracted folder as its working directory. To start
+directly from the command line on Linux or macOS, open a terminal in the
+extracted folder and run either command below.
 
 ```bash
 ./avl-basic
@@ -470,13 +473,14 @@ After validation, run `python packaging/package_windows_release.py` for Windows
 or `python3 packaging/package_linux_release.py` on Linux/WSL. These packagers
 build and verify PGO executables by default. `--skip-build` reuses an installed PGO
 executable only with a valid local receipt matching its hash, version, target,
-source and core profile. For macOS, run
-`python packaging/package_macos_release.py --binary PATH` with the validated
+source and core profile. On macOS, run
+`python3 packaging/package_macos_release.py --binary PATH` with the validated
 Apple silicon release executable. Receipts and training profiles remain local
 build output. All three packages include the HTML manuals, complete sample tree
-and license notices. The tar archives preserve executable permissions. The Linux
-archive records the minimum glibc version and the macOS archive records the
-executable's deployment target.
+and license notices. The Linux tar archive preserves executable permissions and
+records the minimum glibc version. The macOS ZIP preserves executable
+permissions and the launcher's Finder icon, and records the executable's
+deployment target.
 
 Unpacked staging directories and raw executables are local build output.
 Versioned Windows ZIPs are retained in Git as in earlier releases; downloadable

@@ -1,16 +1,15 @@
-"""Package an existing ARM64 macOS release executable with the manuals and samples."""
+"""Build the macOS ARM64 ZIP with an icon on the Finder launcher."""
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import platform
 import shutil
+import stat
 import struct
 import subprocess
-import tarfile
 import tempfile
 from pathlib import Path
 
@@ -25,7 +24,7 @@ TARGET = "aarch64-apple-darwin"
 MACOS_BUILD_VERSION = 0x32
 CODE_SIGNATURE = 0x1D
 DYLIB_LOAD_COMMANDS = {0xC, 0x80000018, 0x8000001F, 0x20, 0x80000023}
-FINDER_LAUNCHER = "Abrir AVL BASIC.command"
+FINDER_LAUNCHER = "AVL BASIC.command"
 LAUNCHER_SCRIPT = b"""#!/bin/sh
 CDPATH= cd -- "$(/usr/bin/dirname -- "$0")" || exit 1
 exec ./avl-basic "$@"
@@ -104,7 +103,7 @@ def verify_version(binary: Path, version: str, receipt: Path | None, digest: str
         raise ValueError("Supply the cross-build receipt with --receipt or beside the executable as .build.json")
     with tempfile.TemporaryDirectory(prefix="avl-basic-version-") as directory:
         program = Path(directory) / "version.bas"
-        program.write_text("10 PRINT VERSION$\n20 END\n", encoding="ascii", newline="\n")
+        program.write_text("10 PRINT VERSION$\n20 END\n", encoding="ascii")
         result = subprocess.run(
             [str(binary), str(program)], cwd=directory, capture_output=True, text=True,
             encoding="utf-8", timeout=30, check=True,
@@ -136,17 +135,17 @@ Keep the samples folder together with the executable so relative asset paths
 resolve. The package uses macOS desktop graphics and system audio.
 
 The executable carries an ad hoc signature and is distributed without Apple
-notarization. If Gatekeeper blocks the launcher or the executable on first
-use, verify the archive against the release SHA256SUMS. For a trusted
-download, use System Settings > Privacy & Security > Open Anyway after the
-blocked launch.
+notarization. macOS may ask you to approve the launcher and the interpreter
+separately. Verify the archive against the release SHA256SUMS. For a trusted
+download, choose Open Anyway in System Settings > Privacy & Security after
+each blocked launch.
 https://support.apple.com/en-us/102445
 
 README.html includes the project overview and gallery. Open MANUAL.html for
 English or MANUAL.es.html for Spanish. Both work offline. See LEEME.txt for
 Spanish quick-start instructions. COPYING and LICENSES contain license notices.
 """,
-        encoding="utf-8", newline="\n",
+        encoding="utf-8",
     )
     (stage / "LEEME.txt").write_text(
         f"""AVL BASIC {version} para Mac con Apple silicon
@@ -169,9 +168,9 @@ Mantén la carpeta samples junto al ejecutable para que funcionen las rutas
 relativas de los recursos. El paquete utiliza los gráficos y el audio de macOS.
 
 El ejecutable tiene firma ad hoc y se distribuye sin notarización de Apple.
-Si Gatekeeper bloquea el lanzador o el ejecutable en el primer intento,
-verifica el archivo con el SHA256SUMS de la versión. Si confías en la
-descarga, tras el intento bloqueado ve a Ajustes del Sistema > Privacidad y
+macOS puede pedir autorización por separado para el lanzador y el intérprete.
+Verifica el archivo con el SHA256SUMS de la versión. Si confías en la descarga,
+después de cada intento bloqueado ve a Ajustes del Sistema > Privacidad y
 seguridad > Abrir igualmente.
 https://support.apple.com/es-es/102445
 
@@ -179,11 +178,56 @@ README.html incluye la presentación del proyecto y la galería. Abre
 MANUAL.es.html para el manual en español o MANUAL.html para el inglés.
 Ambos funcionan sin conexión. COPYING y LICENSES contienen los avisos de licencia.
 """,
-        encoding="utf-8", newline="\n",
+        encoding="utf-8",
     )
 
 
+def apply_launcher_icon(launcher: Path, temporary: Path) -> None:
+    helper = temporary / "set-file-icon"
+    subprocess.run(
+        ["/usr/bin/xcrun", "clang", "-fobjc-arc", "-framework", "AppKit",
+         str(ROOT / "packaging" / "set_file_icon.m"), "-o", str(helper)],
+        check=True,
+    )
+    subprocess.run([str(helper), str(launcher), str(ROOT / "assets" / "avl-basic.png")], check=True)
+
+
+def icon_metadata(launcher: Path) -> tuple[bytes, bytes]:
+    finder_info, resource_fork = (
+        subprocess.check_output(["/usr/bin/xattr", "-px", attribute, str(launcher)])
+        for attribute in ("com.apple.FinderInfo", "com.apple.ResourceFork")
+    )
+    return finder_info, resource_fork
+
+
+def verify_archive(archive: Path, stage: Path, temporary: Path, digest: str) -> None:
+    unpacked = temporary / "unpacked"
+    subprocess.run(["/usr/bin/ditto", "-x", "-k", str(archive), str(unpacked)], check=True)
+    extracted = unpacked / stage.name
+    binary = extracted / "avl-basic"
+    launcher = extracted / FINDER_LAUNCHER
+    for executable in (binary, launcher):
+        if not executable.is_file() or stat.S_IMODE(executable.stat().st_mode) != 0o755:
+            raise ValueError(f"The ZIP does not contain executable {executable.name}")
+    if file_sha256(binary) != digest:
+        raise ValueError("The archived executable differs from the verified binary")
+    subprocess.run(["/usr/bin/codesign", "--verify", "--strict", str(binary)], check=True)
+    if launcher.read_bytes() != LAUNCHER_SCRIPT:
+        raise ValueError("The archived Finder launcher differs from the generated script")
+    if icon_metadata(launcher) != icon_metadata(stage / FINDER_LAUNCHER):
+        raise ValueError("The archived Finder launcher lost its custom icon")
+    for name in (
+        "README-FIRST.txt", "LEEME.txt", "README.html", "MANUAL.html",
+        "MANUAL.es.html", "COPYING", "LICENSES", "samples/g-jelly.bas",
+    ):
+        member = extracted / name
+        if not member.is_file() or not member.stat().st_size:
+            raise ValueError(f"The ZIP is missing {name}")
+
+
 def build_package(binary: Path, receipt: Path | None = None) -> Path:
+    if platform.system() != "Darwin":
+        raise ValueError("The macOS ZIP must be built on a Mac to preserve the Finder icon")
     binary = binary.expanduser().resolve(strict=True)
     if not binary.is_file():
         raise ValueError("Expected a release executable file")
@@ -198,14 +242,19 @@ def build_package(binary: Path, receipt: Path | None = None) -> Path:
     documentation_tools()
 
     package_name = f"avl-basic-{version}-macos-arm64"
-    archive_path = RELEASE_DIR / f"{package_name}.tar.gz"
+    archive_path = RELEASE_DIR / f"{package_name}.zip"
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="avl-basic-macos-", dir=RELEASE_DIR) as directory:
         temporary = Path(directory)
         stage = temporary / package_name
         stage.mkdir()
-        copy_release_binary(ReleaseBinary(binary, digest), stage / "avl-basic")
-        (stage / FINDER_LAUNCHER).write_bytes(LAUNCHER_SCRIPT)
+        packaged_binary = stage / "avl-basic"
+        copy_release_binary(ReleaseBinary(binary, digest), packaged_binary)
+        packaged_binary.chmod(0o755)
+        launcher = stage / FINDER_LAUNCHER
+        launcher.write_bytes(LAUNCHER_SCRIPT)
+        launcher.chmod(0o755)
+        apply_launcher_icon(launcher, temporary)
         for name in ("COPYING", "LICENSES"):
             shutil.copy2(ROOT / name, stage / name)
         copy_tree(ROOT / "samples", stage / "samples")
@@ -213,38 +262,10 @@ def build_package(binary: Path, receipt: Path | None = None) -> Path:
         build_html_readme(stage)
         write_first_readmes(stage, version, minimum)
 
-        executable = f"{package_name}/avl-basic"
-        launcher = f"{package_name}/{FINDER_LAUNCHER}"
-
-        def archive_permissions(info: tarfile.TarInfo) -> tarfile.TarInfo:
-            info.uid = info.gid = 0
-            info.uname = info.gname = ""
-            info.mode = 0o755 if info.isdir() or info.name in (executable, launcher) else 0o644
-            return info
-
         pending = temporary / archive_path.name
-        with tarfile.open(pending, "w:gz") as archive:
-            archive.add(stage, arcname=package_name, filter=archive_permissions)
-        with tarfile.open(pending, "r:gz") as archive:
-            member = archive.getmember(executable)
-            if not member.isfile() or member.mode != 0o755:
-                raise ValueError("The archive does not contain an executable avl-basic")
-            with archive.extractfile(member) as archived_binary:
-                if hashlib.file_digest(archived_binary, "sha256").hexdigest() != digest:
-                    raise ValueError("The archived executable differs from the verified binary")
-            member = archive.getmember(launcher)
-            if not member.isfile() or member.mode != 0o755:
-                raise ValueError(f"The archive does not contain an executable {FINDER_LAUNCHER}")
-            with archive.extractfile(member) as archived_launcher:
-                if archived_launcher.read() != LAUNCHER_SCRIPT:
-                    raise ValueError("The archived Finder launcher differs from the generated script")
-            for name in (
-                "README-FIRST.txt", "LEEME.txt", "README.html", "MANUAL.html",
-                "MANUAL.es.html", "COPYING", "LICENSES", "samples/g-jelly.bas",
-            ):
-                member = archive.getmember(f"{package_name}/{name}")
-                if not member.isfile() or member.size == 0:
-                    raise ValueError(f"The archive is missing {name}")
+        subprocess.run(["/usr/bin/ditto", "-c", "-k", "--sequesterRsrc", "--keepParent",
+                        str(stage), str(pending)], check=True)
+        verify_archive(pending, stage, temporary, digest)
         pending.replace(archive_path)
     return archive_path
 
@@ -259,7 +280,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         print(build_package(args.binary, args.receipt))
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         parser.exit(1, f"macOS packaging failed: {error}\n")
     return 0
 
