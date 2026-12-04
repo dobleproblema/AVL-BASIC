@@ -1,11 +1,11 @@
 # AVL BASIC sample gallery
 
-AVL BASIC ships with **156 runnable programs**. They are not filler or API
+AVL BASIC ships with **159 runnable programs**. They are not filler or API
 snippets: the collection includes complete visual pieces, playable programs,
 numerical algorithms, interactive explorers, and focused teaching examples.
 
 The 20 visual highlights below are followed by the complete
-156-program catalog. On GitHub, select any image or program name
+159-program catalog. On GitHub, select any image or program name
 to inspect its BASIC source.
 
 ## Start here
@@ -244,7 +244,7 @@ Every image above was captured from the real Rust runtime.
 - **Save and recover data:** `f-scores.bas` → `f-text.bas` → `f-records.bas`.
 - **Reuse routines across programs.** Run [`rule30.bas`](rule30.bas) for a text pattern, then [`g-cellular-automata.bas`](g-cellular-automata.bas) for an interactive comparison of Rules 30 and 90. Both import [`lib/automata.bas`](lib/automata.bas). `Automata.FNCell(L,C,R,RuleNo)` computes one cell, and `CALL Automata.NextGeneration(Cells,RuleNo)` updates the caller's whole array.
 
-## Full catalog — 156 programs
+## Full catalog — 159 programs
 
 The catalog separates polished pieces from small, purposeful probes. That
 makes the latter easier to find without pretending every test is a headline
@@ -289,7 +289,7 @@ demo.
 | <a id="sample-g-maze"></a>[`g-maze.bas`](g-maze.bas) [★](#highlight-g-maze) | A fresh maze appears with its solution stitched through it in a dashed path. | DFS/Prim, bit masks, path reconstruction |
 | <a id="sample-g-random"></a>[`g-random.bas`](g-random.bas) | Random walk runs until it reaches the border. | RND, DRAW, boundary detection |
 
-### 3D, lighting, and texture mapping (21)
+### 3D, lighting, and texture mapping (23)
 
 | Sample | What it demonstrates | Techniques |
 |---|---|---|
@@ -314,6 +314,8 @@ demo.
 | <a id="sample-g-raytracer"></a>[`g-raytracer.bas`](g-raytracer.bas) [★](#highlight-g-raytracer) | A 640×480 glass-and-mirrors scene ray-traced entirely in BASIC. | ray tracing, Fresnel, reflection and refraction |
 | <a id="sample-g-sphere"></a>[`g-sphere.bas`](g-sphere.bas) | Parametric line sweep sketches a colored sphere. | parametric plotting, SCALE, DRAW |
 | <a id="sample-g-voxel"></a>[`g-voxel.bas`](g-voxel.bas) [★](#highlight-g-voxel) | Fly over a procedural landscape with filtered lighting, cached fog colors and adjustable viewing distance. | voxel terrain, procedural generation, lighting, fog, FRAME |
+| <a id="sample-g-warp"></a>[`g-warp.bas`](g-warp.bas) | Drag nine pins to deform a textured sheet. Press W to animate it, G for the grid, or Space to reset. | thin-plate spline, MAT SOLVE, texture mapping, mouse input |
+| <a id="sample-g-warp-28"></a>[`g-warp-28.bas`](g-warp-28.bas) | A denser 28 × 28 mesh for the same pin-controlled elastic sheet. | thin-plate spline, MAT SOLVE, texture mapping, mouse input |
 
 ### Fractals, curves, and procedural geometry (16)
 
@@ -336,7 +338,7 @@ demo.
 | <a id="sample-g-parametric2"></a>[`g-parametric2.bas`](g-parametric2.bas) | Rainbow Lissajous curve traces a three-by-four ratio. | DEF FN, Lissajous curve, RGB |
 | <a id="sample-g-parametric3"></a>[`g-parametric3.bas`](g-parametric3.bas) | Dense rainbow Lissajous curve uses adjacent frequencies. | DEF FN, Lissajous curve, RGB |
 
-### Plotting, charts, and mathematical visualization (22)
+### Plotting, charts, and mathematical visualization (23)
 
 | Sample | What it demonstrates | Techniques |
 |---|---|---|
@@ -362,6 +364,7 @@ demo.
 | <a id="sample-g-scale6"></a>[`g-scale6.bas`](g-scale6.bas) | Overlays masked reciprocal plots across two ranges. | GRAPHRANGE, MASK, GRAPH |
 | <a id="sample-g-scale7"></a>[`g-scale7.bas`](g-scale7.bas) | Shows aspect-ratio effects on two nominal circles. | SCALE, CIRCLE, aspect ratio |
 | <a id="sample-g-scale8"></a>[`g-scale8.bas`](g-scale8.bas) | Builds a DATA-driven bar chart with scaled axes. | DATA, RECTANGLE, scaled axes |
+| <a id="sample-g-tomography"></a>[`g-tomography.bas`](g-tomography.bas) | Scan a capsule from multiple angles and explore the reconstructed slices, volume and sinogram. | X-ray projections, filtered back projection, matrix products, volume rendering |
 
 ### Drawing, color, and coordinate primitives (12)
 

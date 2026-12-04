@@ -1,6 +1,6 @@
 [package]
 name = "avl-basic"
-version = "1.7.3"
+version = "1.7.4"
 edition = "2021"
 license = "MIT"
 build = "build.rs"
@@ -36,6 +36,10 @@ raw-window-handle = "0.6"
 x11-dl = "2.21"
 x11rb = { version = "=0.13.2", features = ["present", "dri3", "render"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSGeometry", "objc2-core-foundation"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
@@ -48,3 +52,6 @@ lto = "thin"
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+[patch.crates-io]
+minifb = { path = "vendor/minifb-0.29.0" }

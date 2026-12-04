@@ -9,7 +9,17 @@ pub(super) use x86::try_multiply_queued;
 #[cfg(target_arch = "x86_64")]
 pub(super) use x86::{try_multiply, try_multiply_small};
 
-#[cfg(not(target_arch = "x86_64"))]
+#[cfg(target_arch = "aarch64")]
+#[path = "mat_blocked_neon.rs"]
+mod neon;
+#[cfg(target_arch = "aarch64")]
+pub(super) use neon::try_multiply;
+
+#[cfg(all(test, target_arch = "aarch64"))]
+#[path = "mat_blocked_neon_tests.rs"]
+mod neon_tests;
+
+#[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
 pub(super) fn try_multiply(
     _a: &[f64],
     _b: &[f64],

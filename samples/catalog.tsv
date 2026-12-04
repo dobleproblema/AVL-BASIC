@@ -2,10 +2,12 @@ filename	category	featured_order	title	description	techniques
 g-bernoulli.bas	Showcase animations and retro effects		Radial Curve	Animated five-lobed radial point curve.	PLOT;ORIGIN;FRAME
 g-bernoulli2.bas	Showcase animations and retro effects		Living Radial Curve	Time-varying radial lobes with cycling colors.	PLOT;trigonometry;FRAME
 g-bigbang.bas	Showcase animations and retro effects	4	Big Bang	Thousands of pixels explode into particles and reassemble as a second image.	BLOAD;TEST;particle morphing
+g-black-hole.bas	Showcase animations and retro effects		Black Hole Lensing	A moving star field bends around a Schwarzschild black hole, revealing its shadow and Einstein rings. Esc exits.	gravitational lensing;ray geometry;lookup tables;procedural sky
 g-bobs.bas	Showcase animations and retro effects		Orbiting Bobs	Six depth-sorted circles orbit in simulated 3D.	3D projection;depth sorting;FCIRCLE
 g-cooperative.bas	Showcase animations and retro effects		Cooperative Simulation	Two animations redraw sequentially on each timer pulse.	EVERY;ORIGIN;sequential redraw
 g-dot-tunnel.bas	Showcase animations and retro effects		Twisting Dot Tunnel	Twisting 3D dot tunnel with star backdrop.	3D projection;procedural animation;FRAME
 g-jelly.bas	Showcase animations and retro effects	13	Jelly	Ten thousand points fold into a living neon form.	parametric plotting;offscreen rendering;FRAME
+g-liquid.bas	Showcase animations and retro effects		Liquid in a Glass	An isometric glass fills from below. Once full, click the water to send a drop falling and watch the waves reflect. Space refills the glass and Esc exits.	shallow-water model;isometric projection;mouse input;FTRIANGLE;TQUAD
 g-old-school.bas	Showcase animations and retro effects	16	Old-School Demo	A demoscene postcard with a starfield, copper bars, sine scroller and original looping music.	3D starfield;SPRITE$;sine scroller;AUDIO;WAV
 g-roulette.bas	Showcase animations and retro effects		Color Roulette	Rotating colored circle sectors create a pinwheel.	FCIRCLE;animation;DEG
 g-scroll.bas	Showcase animations and retro effects		Diagonal Text Scroll	Diagonal rotating-text scroll with offscreen redraw.	LDIR;LABEL;offscreen rendering
@@ -47,6 +49,8 @@ g-origin.bas	3D, lighting, and texture mapping		Bouncing Viewport Cube	Rotating 
 g-raytracer.bas	3D, lighting, and texture mapping	2	Ray Tracer	A 640×480 glass-and-mirrors scene ray-traced entirely in BASIC.	ray tracing;Fresnel;reflection and refraction
 g-sphere.bas	3D, lighting, and texture mapping		Parametric Sphere	Parametric line sweep sketches a colored sphere.	parametric plotting;SCALE;DRAW
 g-voxel.bas	3D, lighting, and texture mapping	8	Voxel World	Fly over a procedural landscape with filtered lighting, cached fog colors and adjustable viewing distance.	voxel terrain;procedural generation;lighting;fog;FRAME
+g-warp.bas	3D, lighting, and texture mapping		Elastic Sheet	Drag nine pins to deform a textured sheet. Press W to animate it, G for the grid, or Space to reset.	thin-plate spline;MAT SOLVE;texture mapping;mouse input
+g-warp-28.bas	3D, lighting, and texture mapping		Elastic Sheet (fine mesh)	A denser 28 × 28 mesh for the same pin-controlled elastic sheet.	thin-plate spline;MAT SOLVE;texture mapping;mouse input
 g-cellular-automata.bas	Fractals, curves, and procedural geometry		Cellular Automata	Draws Rule 90 at startup. Press Space to switch between Rules 30 and 90 or Esc to quit.	IMPORT;array references;cellular automata;graphics
 g-chords.bas	Fractals, curves, and procedural geometry		Circle Chords	Complete chord graph drawn around a circle.	polar coordinates;DRAW;FRAME
 g-fdragon.bas	Fractals, curves, and procedural geometry		Dragon Curve	Dragon curve drawn with simulated recursive calls.	simulated recursion;DRAWR;arrays
@@ -85,6 +89,7 @@ g-scale5.bas	Plotting, charts, and mathematical visualization		Clipped Reciproca
 g-scale6.bas	Plotting, charts, and mathematical visualization		Masked Reciprocal Ranges	Overlays masked reciprocal plots across two ranges.	GRAPHRANGE;MASK;GRAPH
 g-scale7.bas	Plotting, charts, and mathematical visualization		Aspect-Ratio Circles	Shows aspect-ratio effects on two nominal circles.	SCALE;CIRCLE;aspect ratio
 g-scale8.bas	Plotting, charts, and mathematical visualization		Data Bar Chart	Builds a DATA-driven bar chart with scaled axes.	DATA;RECTANGLE;scaled axes
+g-tomography.bas	Plotting, charts, and mathematical visualization		Axial X-Ray Tomography	Scan a capsule from multiple angles and explore the reconstructed slices, volume and sinogram.	X-ray projections;filtered back projection;matrix products;volume rendering
 g-clover.bas	Drawing, color, and coordinate primitives		Four-Leaf Clover	Draws 5,000 four-leaf clovers at random positions and presents a frame after each one.	DEF SUB;FCIRCLE;CIRCLE;FRECTANGLE;SWAP;FRAME
 g-colors.bas	Drawing, color, and coordinate primitives		Color Formats	Documents supported color syntaxes with labeled swatches.	INK and PAPER;RGB;named colors
 g-demo2.bas	Drawing, color, and coordinate primitives		Circle Fill Test	Tiny random circle-and-fill drawing test.	CIRCLE;FILL;RND

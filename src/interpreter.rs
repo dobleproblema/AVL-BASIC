@@ -1161,7 +1161,7 @@ fn matrix_product_threads(rows: usize, work: usize) -> usize {
 }
 
 #[inline(never)]
-fn try_avx_matrix_product(left: &NumericMatrix, right: &NumericMatrix, data: &mut [f64]) -> bool {
+fn try_blocked_matrix_product(left: &NumericMatrix, right: &NumericMatrix, data: &mut [f64]) -> bool {
     let work = left
         .rows
         .saturating_mul(left.cols)
@@ -11282,10 +11282,10 @@ impl Interpreter {
                 }
             }
         } else if right.cols >= 5
-            && !(cfg!(target_arch = "x86_64")
+            && !(cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
                 && left.rows >= 5
                 && left.cols >= 5
-                && try_avx_matrix_product(&left, &right, &mut data))
+                && try_blocked_matrix_product(&left, &right, &mut data))
         {
             for r in 0..left.rows {
                 let output_row = &mut data[r * right.cols..(r + 1) * right.cols];
@@ -13223,6 +13223,11 @@ impl Interpreter {
     }
 
     fn pump_graphics_window_for_console(&mut self) -> io::Result<()> {
+        // Closing the last window can leave AppKit work pending after RUN.
+        #[cfg(target_os = "macos")]
+        if self.graphics_window.is_none() {
+            minifb::poll_macos_app_events();
+        }
         if let Some(window) = self.graphics_window.as_mut() {
             window.suspend_pointer_confinement_for_console();
         }
@@ -13374,10 +13379,9 @@ impl Interpreter {
     }
 
     fn close_graphics_window(&mut self) {
-        // Return to the terminal while the graphics window still owns the
-        // foreground, and dispatch key-up events before destroying it.
+        // Return focus while the native window still exists.
         if let Some(window) = self.graphics_window.as_mut() {
-            focus_console_window(Some(window));
+            window.focus_console_before_close();
         }
         self.graphics_window = None;
         self.graphics_fullscreen_requested = false;

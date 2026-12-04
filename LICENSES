@@ -227,6 +227,9 @@ Copyright (c) [2021] [Marvin Countryman]
 Copyright (c) 2019 Carl Lerche
 
 unicode-segmentation and unicode-width: Copyright (c) 2015 The Rust Project Developers
+minifb: Copyright (c) 2016 Daniel Collin
+The MIT terms also cover objc2, objc2-encode and objc2-foundation.
+Source and license details: https://github.com/madsmtm/objc2
 
 Additional MIT notices for PACK and its temporary file dependencies:
 

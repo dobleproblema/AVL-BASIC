@@ -79,8 +79,9 @@ and minimized. Changing `MODE` preserves the fullscreen selection and normal
 window position; `SCREEN FULL OFF` restores that position and the current mode's
 normal window size. The desktop may adjust placement when the window does not
 fit. `WIDTH` and `HEIGHT` always describe the drawing canvas. Console input,
-debugger pauses and program termination keep graphics fullscreen only when the
-terminal is reliably located on another monitor outside the graphics window.
+debugger pauses and program termination on Windows and Linux keep graphics
+fullscreen only when the terminal is reliably located on another monitor outside
+the graphics window.
 On the same monitor, or when the terminal cannot be located, graphics temporarily
 return to a normal window so the console remains accessible. The next explicit
 graphics operation resumes the selected presentation. This fallback also covers
@@ -91,6 +92,13 @@ confirmed on another monitor, without requesting graphics focus. `SCREEN CLOSE`
 closes the window and discards its remembered position. See
 [manual section 6.1](MANUAL.txt) for the complete syntax and console behavior.
 
+On macOS, Alt+Enter (Option+Return on an Apple keyboard) and `SCREEN FULL`
+use a proportional fullscreen window managed by AppKit. When control returns
+to the console, the graphics window leaves fullscreen if it stays open.
+AVL BASIC returns keyboard focus to the launching terminal when macOS can
+identify it and the graphics application was active. The next explicit
+graphics operation can resume fullscreen.
+
 On Linux desktops with compatible XWayland resolution emulation in a Wayland
 session, fullscreen automatically uses a 1280×720 presentation surface that the
 desktop scales to the monitor. A pure X11 session keeps ordinary fullscreen;
@@ -100,16 +108,19 @@ the BASIC drawing canvas. Linux uses ordinary fullscreen when that capability
 or a compatible mode is unavailable; Windows keeps its usual fullscreen path.
 `SCREEN FULL ON` and Alt+Enter use the same automatic selection.
 
-With `MOUSE OFF`, a running fullscreen program confines the pointer to the
-displayed canvas while its graphics window has keyboard focus, excluding black
-margins. `MOUSE ON`, leaving fullscreen, Alt+Tab or returning to the console
+On Windows and Linux desktops that support pointer confinement, `MOUSE OFF`
+confines the pointer to the displayed canvas during a running fullscreen program
+while its graphics window has keyboard focus, excluding black margins.
+`MOUSE ON`, leaving fullscreen, Alt+Tab or returning to the console
 releases it, including input, debugger pauses, `STOP` and program end. In a normal
 window, `MOUSE OFF` only hides the pointer. Coordinates, buttons and events remain
 available; if the desktop cannot confine the pointer, it stays free and BASIC
-continues. See [manual section 6.8](MANUAL.txt).
+continues. On macOS, `MOUSE OFF` hides the pointer and it remains free to move.
+See [manual section 6.8](MANUAL.txt).
 
 `SCREEN SYNC ON` synchronizes explicit `FRAME` calls with display refresh in
-windows or fullscreen, using the Windows compositor or X11 Present on Linux.
+windows or fullscreen. It uses the Windows compositor, X11 Present on Linux,
+and the Metal presentation layer on macOS.
 `SCREEN SYNC OFF` is the default. Both bare `FRAME` and `FRAME fps` support it:
 synchronization can wait even without an FPS cap, and slower drawing can miss
 refreshes. It reduces tearing and irregular presentation but may add input
@@ -211,7 +222,7 @@ not mockups or engine screenshots:
 </tr>
 </table>
 
-**[Explore all 20 visual highlights and the complete 156-program catalog →](samples/README.md)**
+**[Explore all 20 visual highlights and the complete 159-program catalog →](samples/README.md)**
 
 ## Download
 
@@ -222,14 +233,22 @@ For Windows users, the easiest option is the prebuilt native package:
 2. Extract the ZIP.
 3. Run `avl-basic.exe`.
 
-The Windows package includes the native interpreter, manuals, examples, assets,
-and license. You do not need Rust or Cargo to use it.
+All three desktop packages include the native interpreter, manuals, examples,
+assets and license notices. You can run them without Rust or Cargo.
 
 Linux x86-64 users can download `avl-basic-*-linux-x64.tar.gz` from the same
 release page, extract it, and run `./avl-basic` from a terminal. The prebuilt
 binary requires glibc 2.39 or later and `libasound.so.2`; graphics use X11 or
-XWayland. See `README-FIRST.txt` in the package for details. Older Linux
-distributions and macOS users can build from source.
+XWayland. See `README-FIRST.txt` in the package for details. On older Linux
+distributions you can build from source.
+
+For a Mac with Apple silicon, download `avl-basic-*-macos-arm64.tar.gz` from
+the same release page. Extract it and run `./avl-basic` from Terminal in the
+extracted folder. The executable targets macOS 11.0 or later and was tested
+on a MacBook Neo running macOS 27. It is signed ad hoc and has no Apple
+notarization. If macOS blocks the first launch, verify the archive against the
+release's `SHA256SUMS`, then choose **Open Anyway** under **System Settings →
+Privacy & Security**. [Apple Support instructions](https://support.apple.com/en-us/102445)
 
 ## Sound and Music
 
@@ -248,7 +267,7 @@ Try the [Old-School Demo with original looping music](samples/g-old-school.bas),
 the [CPC manual duet](samples/s-cpc-duet.bas), the
 [playback controls example](samples/s-audio.bas), or
 [Arkanoid with sound effects](samples/g-arkanoid.bas). The required audio
-files are included in both desktop packages.
+files are included in all three desktop packages.
 
 ## Quick Start
 
@@ -257,6 +276,13 @@ With the Windows package:
 ```bat
 avl-basic.exe
 avl-basic.exe samples\g-old-school.bas
+```
+
+With the Linux or macOS package, open a terminal in the extracted folder:
+
+```bash
+./avl-basic
+./avl-basic samples/g-old-school.bas
 ```
 
 From BASIC immediate mode:
@@ -269,7 +295,7 @@ RUN "samples/g-old-school.bas"
 `HELP topic` gives a compact syntax and parameter reminder. Its complete
 catalog is compiled into the executable: the interpreter never needs the
 source catalog, this README, the manuals, or the sample tree at runtime. The
-156 sample programs and their visual gallery are optional companion material.
+159 sample programs and their visual gallery are optional companion material.
 
 The [Arkanoid tutorial folder](samples/tutorials/arkanoid/) contains four programs
 that take you from moving a paddle to breaking bricks. Follow the guide in
@@ -294,8 +320,10 @@ Requirements:
 
 - Rust 1.99.0 (selected by `rust-toolchain.toml` on every platform)
 - A native desktop environment for the graphics window
+- Apple command-line developer tools when building on macOS
 
-Use rustup so the repository selects the same compiler on Windows and Linux/WSL.
+Use rustup so the repository selects the same compiler on Windows, Linux/WSL
+and macOS.
 If this directory has an older local override, remove it with
 `rustup override unset` and check the selected version with `rustc --version`.
 
@@ -306,8 +334,8 @@ cargo build --release
 ```
 
 Official prebuilt Windows and Linux releases use profile-guided optimization
-(PGO) with representative workloads. `cargo build --release` remains a normal
-optimized build for development and does not run the maintainer PGO pipeline.
+(PGO) with representative workloads. The macOS package uses the standard
+optimized release build.
 
 Audio uses Kira and CPAL, with built-in decoding for WAV PCM, MP3, Ogg Vorbis,
 and FLAC. On Linux, building also requires `pkg-config` and the ALSA development
@@ -419,7 +447,7 @@ connection.
 
 - [`src/`](src/): interpreter, parser helpers, graphics, console, and window backend
 - [`tests/`](tests/): Rust unit and integration tests
-- [`samples/`](samples/): 156 BASIC programs and their browsable catalog
+- [`samples/`](samples/): 159 BASIC programs and their browsable catalog
 - [`samples/showcase/`](samples/showcase/): runtime captures of the examples
 - [`samples/assets/`](samples/assets/): image and audio assets used by examples
 - [`assets/fonts/`](assets/fonts/): editable embedded bitmap font source
@@ -433,21 +461,24 @@ Python 3.11 or newer for packaging. Set
 `AVL_BASIC_TOOLS_DIR` to the directory containing `build_pgo_release.py`,
 `render_manuals.py` and `render_readme.py`; the packagers pass the current
 checkout through `AVL_BASIC_REPO`. Install that directory's pinned `requirements-docs.txt`
-dependency in the Python environment used for packaging. Both packagers
+dependency in the Python environment used for packaging. The packagers
 regenerate the offline HTML from the current TXT manuals and Markdown README.
 
-After validation, run `python packaging/package_windows_release.py` for Windows,
-or `python3 packaging/package_linux_release.py` on Linux/WSL. The packagers build
-and verify PGO executables by default. `--skip-build` reuses an installed PGO
+After validation, run `python packaging/package_windows_release.py` for Windows
+or `python3 packaging/package_linux_release.py` on Linux/WSL. These packagers
+build and verify PGO executables by default. `--skip-build` reuses an installed PGO
 executable only with a valid local receipt matching its hash, version, target,
-source and core profile; an ordinary Cargo build does not qualify. Receipts and
-training profiles remain local build output. Both packages include the HTML
-manuals, the complete sample tree and license notices. The Linux archive preserves executable permissions and records
-the binary's minimum glibc version.
+source and core profile. For macOS, run
+`python packaging/package_macos_release.py --binary PATH` with the validated
+Apple silicon release executable. Receipts and training profiles remain local
+build output. All three packages include the HTML manuals, complete sample tree
+and license notices. The tar archives preserve executable permissions. The Linux
+archive records the minimum glibc version and the macOS archive records the
+executable's deployment target.
 
 Unpacked staging directories and raw executables are local build output.
 Versioned Windows ZIPs are retained in Git as in earlier releases; downloadable
-Windows and Linux packages are published in GitHub Releases.
+Windows, Linux and macOS packages are published in GitHub Releases.
 
 ## License
 

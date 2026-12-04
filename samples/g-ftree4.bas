@@ -4,7 +4,7 @@
 130 DEF FNB$(N)=STR$(BM0+(BM1-BM0)*MIN(N,NM/2)/(NM/2)+(BV0-BM1)*MAX(0,N-NM/2)/(NM/2))
 140 DEG : SCREEN : MOVE WIDTH\2,HEIGHT\10
 150 EVERY 50,0 GOSUB 400
-160 NM=12 : N=T=FC=0 : F=1/SQR(2) 'NM=9 for Python version
+160 NM=13 : N=T=FC=0 : F=1/SQR(2) 'NM=9 for Python version
 170 RM0=139 : GM0=69 : BM0=19 'Brown
 180 RM1=255 : GM1=215 : BM1=0 'Intermediate golden yellow
 190 RV0=34 : GV0=255 : BV0=34 'Green

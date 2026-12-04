@@ -1,13 +1,20 @@
 //! Desktop fullscreen for the graphics window.
 //!
 //! This changes window presentation only: it never changes the physical display mode or
-//! the logical graphics buffer. The owner calls `set(window, false)` before
-//! returning to a console that may be covered, or dropping an open window.
+//! the logical graphics buffer. Suspending fullscreen restores a retained
+//! window, while closing one releases platform presentation state.
 //! A console identified on a separate monitor can leave fullscreen active.
 
 #[cfg(target_os = "linux")]
 #[path = "fullscreen_emulation.rs"]
 mod emulation;
+
+#[cfg(target_os = "macos")]
+#[path = "fullscreen_macos.rs"]
+mod platform;
+
+#[cfg(target_os = "macos")]
+pub(super) use platform::focus;
 
 #[derive(Default)]
 pub(super) struct FullscreenController {
@@ -32,6 +39,11 @@ impl FullscreenController {
         position: (isize, isize),
     ) -> Result<(), String> {
         platform::Controller::set_position(window, position)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn restore_desktop_on_close(&mut self) {
+        self.native.restore_desktop_on_close();
     }
 
     #[cfg(target_os = "linux")]
@@ -1395,7 +1407,7 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod platform {
     #[derive(Default)]
     pub(super) struct Controller;
@@ -1422,7 +1434,7 @@ mod platform {
             enabled: bool,
         ) -> Result<(), String> {
             if enabled {
-                Err("Fullscreen is supported on Windows and Linux/X11".into())
+                Err("Fullscreen is supported on Windows, Linux/X11, and macOS".into())
             } else {
                 Ok(())
             }

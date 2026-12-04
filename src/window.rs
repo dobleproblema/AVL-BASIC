@@ -381,7 +381,7 @@ impl GraphicsWindow {
             last_physical_size: (graphics.width, graphics.height),
             fullscreen_shortcut,
         };
-        graphics_window.blit(graphics)?;
+        graphics_window.blit(graphics, false)?;
         graphics_window.clear_transient_input();
         Ok(graphics_window)
     }
@@ -454,7 +454,20 @@ impl GraphicsWindow {
     }
 
     pub(crate) fn presentation_needs_refresh(&self) -> bool {
+        // A console-side event pump must remain responsive if AppKit has
+        // stopped supplying drawable textures to an inactive window.
+        #[cfg(target_os = "macos")]
+        if !self.window.is_active() {
+            return false;
+        }
         self.presentation_dirty || self.physical_size() != self.last_physical_size
+    }
+
+    pub(crate) fn focus_console_before_close(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.window.restore_console_focus();
+        #[cfg(not(target_os = "macos"))]
+        focus_console_window(Some(self));
     }
 
     pub fn is_active(&mut self) -> bool {
@@ -488,12 +501,21 @@ impl GraphicsWindow {
         }
     }
 
-    fn blit(&mut self, graphics: &Graphics) -> BasicResult<()> {
+    fn blit(&mut self, graphics: &Graphics, _synchronized: bool) -> BasicResult<()> {
         #[cfg(windows)]
         Self::validate_windows_frame(graphics)?;
-        self.window
-            .update_with_buffer(graphics.buffer(), graphics.width, graphics.height)
-            .map_err(|err| BasicError::new(ErrorCode::Unsupported).with_detail(err.to_string()))
+        #[cfg(target_os = "macos")]
+        let result = self.window.update_with_buffer_display_sync(
+            graphics.buffer(),
+            graphics.width,
+            graphics.height,
+            _synchronized,
+        );
+        #[cfg(not(target_os = "macos"))]
+        let result =
+            self.window
+                .update_with_buffer(graphics.buffer(), graphics.width, graphics.height);
+        result.map_err(|err| BasicError::new(ErrorCode::Unsupported).with_detail(err.to_string()))
     }
 
     #[cfg(windows)]
@@ -510,13 +532,21 @@ impl GraphicsWindow {
     }
 
     pub fn present(&mut self, graphics: &Graphics) -> BasicResult<MouseSnapshot> {
+        self.present_frame(graphics, false)
+    }
+
+    fn present_frame(
+        &mut self,
+        graphics: &Graphics,
+        synchronized: bool,
+    ) -> BasicResult<MouseSnapshot> {
         if !self.window.is_open() {
             return Ok(self.mouse.clone());
         }
         let physical_size = self.window.get_size();
         self.presentation_dirty |= physical_size != self.last_physical_size;
-        if graphics.buffer_dirty() || self.presentation_dirty {
-            self.blit(graphics)?;
+        if synchronized || graphics.buffer_dirty() || self.presentation_dirty {
+            self.blit(graphics, synchronized)?;
             self.capture_wheel();
             #[cfg(target_os = "linux")]
             {
@@ -618,13 +648,34 @@ impl GraphicsWindow {
         Ok(mouse)
     }
 
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(target_os = "macos")]
+    pub(crate) fn prepare_sync(&mut self) -> BasicResult<()> {
+        if self.window.supports_display_sync() {
+            Ok(())
+        } else {
+            Err(BasicError::new(ErrorCode::Unsupported)
+                .with_detail("Metal display synchronization is unavailable"))
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn present_synchronized(
+        &mut self,
+        graphics: &Graphics,
+        _wait: impl crate::interpreter::profile::FrameWait,
+    ) -> BasicResult<MouseSnapshot> {
+        // Metal acquires the drawable during the blit. A clean framebuffer
+        // still needs a submission to participate in display synchronization.
+        self.present_frame(graphics, true)
+    }
+
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     pub(crate) fn prepare_sync(&mut self) -> BasicResult<()> {
         Err(BasicError::new(ErrorCode::Unsupported)
             .with_detail("SCREEN SYNC is unavailable on this platform"))
     }
 
-    #[cfg(not(any(windows, target_os = "linux")))]
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     pub(crate) fn present_synchronized(
         &mut self,
         _graphics: &Graphics,
@@ -662,9 +713,9 @@ impl GraphicsWindow {
             self.window.update();
             self.update_fullscreen_shortcut();
             self.update_pointer_confinement();
-            let physical_size = self.window.get_size();
-            if self.presentation_dirty || physical_size != self.last_physical_size {
-                self.blit(graphics)?;
+            if self.presentation_needs_refresh() {
+                let physical_size = self.window.get_size();
+                self.blit(graphics, false)?;
                 #[cfg(target_os = "linux")]
                 {
                     self.linux_blit_pending = true;
@@ -776,6 +827,9 @@ impl GraphicsWindow {
     pub fn focus(&mut self) {
         // Process pending native events before activation and paint messages.
         self.poll_native_events();
+        #[cfg(target_os = "macos")]
+        fullscreen::focus(&self.window);
+        #[cfg(not(target_os = "macos"))]
         focus_window_handle(self.window.get_window_handle());
         self.update_pointer_confinement();
     }
@@ -1043,7 +1097,15 @@ impl Drop for GraphicsWindow {
         self.release_pointer_confinement();
         #[cfg(windows)]
         self.cursor.release();
-        // Restore native decorations/placement while the HWND/XID is alive.
+        #[cfg(target_os = "macos")]
+        if !self.mouse_cursor_visible {
+            self.window.set_cursor_visibility(true);
+        }
+        // Release the desktop presentation without resizing a Metal view
+        // that is about to be destroyed.
+        #[cfg(target_os = "macos")]
+        self.fullscreen.restore_desktop_on_close();
+        #[cfg(not(target_os = "macos"))]
         if self.window.is_open() && self.fullscreen.is_fullscreen() {
             self.window.update();
             let _ = self.fullscreen.set(&self.window, false);
@@ -1200,7 +1262,40 @@ fn png_pixel_to_argb(pixels: &[u8], color_type: png::ColorType, index: usize) ->
     Some(((alpha as u64) << 24) | ((red as u64) << 16) | ((green as u64) << 8) | blue as u64)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn set_embedded_window_icon(_window: &mut Window) {
+    use objc2::rc::{autoreleasepool, Allocated, Retained};
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send, MainThreadMarker};
+    use std::ffi::c_void;
+    use std::sync::Once;
+
+    const ICON: &[u8] = include_bytes!("../assets/avl-basic.png");
+    static SET_ICON: Once = Once::new();
+
+    if MainThreadMarker::new().is_none() {
+        return;
+    }
+
+    // minifb initializes NSApplication when the first window opens.
+    SET_ICON.call_once(|| {
+        autoreleasepool(|_| unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let data: Retained<AnyObject> = msg_send![
+                class!(NSData),
+                dataWithBytes: ICON.as_ptr().cast::<c_void>(),
+                length: ICON.len()
+            ];
+            let image: Allocated<AnyObject> = msg_send![class!(NSImage), alloc];
+            let image: Option<Retained<AnyObject>> = msg_send![image, initWithData: &*data];
+            if let Some(image) = image {
+                let () = msg_send![app, setApplicationIconImage: &*image];
+            }
+        });
+    });
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn set_embedded_window_icon(_window: &mut Window) {}
 
 fn special_key_code(key: Key) -> Option<u8> {
@@ -1457,6 +1552,8 @@ pub fn focus_console_window(graphics_window: Option<&mut GraphicsWindow>) {
         console_monitor_linux::focus_console(window, false);
         #[cfg(not(target_os = "linux"))]
         window.suspend_fullscreen_for_console();
+        #[cfg(target_os = "macos")]
+        window.window.restore_console_focus();
     }
 }
 
@@ -1471,7 +1568,7 @@ pub fn focus_console_window_for_debugger(graphics_window: Option<&mut GraphicsWi
     focus_console_window(graphics_window);
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 fn focus_window_handle(_hwnd: *mut std::ffi::c_void) {}
 
 #[cfg(test)]
