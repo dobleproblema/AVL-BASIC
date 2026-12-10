@@ -1,10 +1,10 @@
 # AVL BASIC sample gallery
 
-AVL BASIC ships with **161 runnable programs**. They are not filler or API
-snippets: the collection includes complete visual pieces, playable programs,
-numerical algorithms, interactive explorers, and focused teaching examples.
+Explore the built-in 3D engine in the first two demos. The **161 runnable
+programs** also include games, numerical algorithms, interactive explorers,
+and focused teaching examples.
 
-The 22 visual highlights below are followed by the complete
+The 23 visual highlights below are followed by the complete
 161-program catalog. On GitHub, select any image or program name
 to inspect its BASIC source.
 
@@ -13,206 +13,213 @@ and their current counterparts.
 
 ## Start here
 
-<a id="highlight-g-dustline"></a>
-<p align="center">
-  <a href="g-dustline.bas"><img src="showcase/g-dustline.png" alt="Dustline running in AVL BASIC" width="820"></a>
-</p>
-<p align="center">
-  <strong>1. Dustline</strong><br>
-  Race a banked dirt circuit with controllable drifts, persistent pixel mud, ramp jumps, a session-best ghost and colored sector times. Press 1 for 960×540 or 2 for 1280×720.<br>
-  <sub><strong>Shows:</strong> DEF SUB · multiline DEF FN · LOCAL · array references · block IF · procedure error handling · BLOAD · TRECTANGLE · ALPHA · fixed-step physics · KEYDOWN · AUDIO · sequential files · spatial indexing · MODE · SCREEN FULL · SCREEN SYNC</sub><br>
-  <code>RUN "/samples/g-dustline.bas"</code>
-</p>
-
 <table>
 <tr>
 <td width="50%" valign="top">
+  <a id="highlight-g-furniture-room"></a>
+  <a href="g-furniture-room.bas"><img src="showcase/g-furniture-room.png" alt="Furnished 3D room with a sofa, armchair and textured rug" width="100%"></a><br>
+  <strong>1. KayKit Furniture Room</strong><br>
+  Walk through a furnished room with WASD and look around with the arrow keys. The scene uses eight imported textured models and a movable camera.<br>
+  <sub>Textured meshes with TMESH SCENE · camera movement · imported models</sub><br>
+  <code>RUN "/samples/g-furniture-room.bas"</code>
+</td>
+<td width="50%" valign="top">
+  <a id="highlight-g-utah-teapot"></a>
+  <a href="g-utah-teapot.bas"><img src="showcase/g-utah-teapot.png" alt="Utah Teapot rendered in AVL BASIC" width="100%"></a><br>
+  <strong>2. Utah Teapot</strong><br>
+  Load Frank Crow's 1987 Utah Teapot from DATA, switch between flat and Gouraud shading, and move the light with the mouse.<br>
+  <sub>Gouraud shading with GMESH SCENE · model data · depth-tested line and triangle</sub><br>
+  <code>RUN "/samples/g-utah-teapot.bas"</code>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+  <a id="highlight-g-dustline"></a>
+  <a href="g-dustline.bas"><img src="showcase/g-dustline.png" alt="Dustline running in AVL BASIC" width="100%"></a><br>
+  <strong>3. Dustline</strong><br>
+  Race a banked dirt circuit with controllable drifts, persistent pixel mud, ramp jumps, a session-best ghost and colored sector times. Press 1 for 960×540 or 2 for 1280×720.<br>
+  <sub><strong>Shows:</strong> DEF SUB · multiline DEF FN · LOCAL · array references · block IF · procedure error handling · BLOAD · TRECTANGLE · ALPHA · fixed-step physics · KEYDOWN · AUDIO · sequential files · spatial indexing · MODE · SCREEN FULL · SCREEN SYNC</sub><br>
+  <code>RUN "/samples/g-dustline.bas"</code>
+</td>
+<td width="50%" valign="top">
   <a id="highlight-g-raytracer"></a>
   <a href="g-raytracer.bas"><img src="showcase/g-raytracer.png" alt="Ray Tracer running in AVL BASIC" width="100%"></a><br>
-  <strong>2. Ray Tracer</strong><br>
+  <strong>4. Ray Tracer</strong><br>
   A 640×480 glass-and-mirrors scene ray-traced entirely in BASIC.<br>
   <sub><strong>Shows:</strong> ray tracing · Fresnel · reflection and refraction</sub><br>
   <code>RUN "/samples/g-raytracer.bas"</code>
 </td>
+</tr>
+<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-arkanoid"></a>
   <a href="g-arkanoid.bas"><img src="showcase/g-arkanoid.png" alt="AVL Arkanoid running in AVL BASIC" width="100%"></a><br>
-  <strong>3. AVL Arkanoid</strong><br>
+  <strong>5. AVL Arkanoid</strong><br>
   A playable brick-breaker with stereo sound effects and sprite/color collisions.<br>
   <sub><strong>Shows:</strong> sprite collisions · color collisions · mouse input · AUDIO · WAV</sub><br>
   <code>RUN "/samples/g-arkanoid.bas"</code>
 </td>
-</tr>
-<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-bigbang"></a>
   <a href="g-bigbang.bas"><img src="showcase/g-bigbang.png" alt="Big Bang running in AVL BASIC" width="100%"></a><br>
-  <strong>4. Big Bang</strong><br>
+  <strong>6. Big Bang</strong><br>
   Thousands of pixels explode into particles and reassemble as a second image.<br>
   <sub><strong>Shows:</strong> BLOAD · TEST · particle morphing</sub><br>
   <code>RUN "/samples/g-bigbang.bas"</code>
 </td>
+</tr>
+<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-crystal"></a>
   <a href="g-crystal.bas"><img src="showcase/g-crystal.png" alt="Crystal Siege running in AVL BASIC" width="100%"></a><br>
-  <strong>5. Crystal Siege</strong><br>
+  <strong>7. Crystal Siege</strong><br>
   Rescue the golden core, then demolish one of three crystal constructions with ten shots; switch between three 4:3 resolutions, fullscreen and windowed presentation. Starts in a window with the mouse pointer hidden.<br>
   <sub><strong>Shows:</strong> GOSUB · shared arrays · fixed-step Verlet/PBD · GTRIANGLE · depth buffer · AUDIO · WAV · CSV</sub><br>
   <code>RUN "/samples/g-crystal.bas"</code>
 </td>
-</tr>
-<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-dungeon"></a>
   <a href="g-dungeon.bas"><img src="showcase/g-dungeon.png" alt="AVL Dungeon running in AVL BASIC" width="100%"></a><br>
-  <strong>6. AVL Dungeon</strong><br>
+  <strong>8. AVL Dungeon</strong><br>
   Explore a 16:9 textured maze at 640x360, 960x540 or 1280x720, with warm torch lighting, a lantern with transparent glass, original music and sound effects. Find the gold key, unlock the gate and escape.<br>
   <sub><strong>Shows:</strong> DEF SUB · DEF FN · LOCAL · array references · block IF · MODE · SCREEN FULL · SCREEN SYNC · FRAME · DDA raycasting · TRECTANGLE · TQUAD · perspective correction · vertex lighting · light map · depth testing · ALPHA · AUDIO · WAV</sub><br>
   <code>RUN "/samples/g-dungeon.bas"</code>
 </td>
+</tr>
+<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-animation2"></a>
   <a href="g-animation2.bas"><img src="showcase/g-animation2.png" alt="Real-Time Moving Light running in AVL BASIC" width="100%"></a><br>
-  <strong>7. Real-Time Moving Light</strong><br>
+  <strong>9. Real-Time Moving Light</strong><br>
   A rotating light shades a mathematical surface while the camera stays fixed; SPACE pauses motion and C toggles the 60 FPS cap.<br>
   <sub><strong>Shows:</strong> MAT · @ · GTRIANGLE · procedural mesh · moving light · vertex lighting · FRAME</sub><br>
   <code>RUN "/samples/g-animation2.bas"</code>
 </td>
-</tr>
-<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-voxel"></a>
   <a href="g-voxel.bas"><img src="showcase/g-voxel.png" alt="Voxel World running in AVL BASIC" width="100%"></a><br>
-  <strong>8. Voxel World</strong><br>
+  <strong>10. Voxel World</strong><br>
   Fly over a procedural landscape with filtered lighting, cached fog colors and adjustable viewing distance.<br>
   <sub><strong>Shows:</strong> voxel terrain · procedural generation · lighting · fog · FRAME</sub><br>
   <code>RUN "/samples/g-voxel.bas"</code>
 </td>
+</tr>
+<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-smoke"></a>
   <a href="g-smoke.bas"><img src="showcase/g-smoke.png" alt="Smoke Simulation running in AVL BASIC" width="100%"></a><br>
-  <strong>9. Smoke Simulation</strong><br>
+  <strong>11. Smoke Simulation</strong><br>
   Interactive two-dimensional fluid simulation with pressure projection, vorticity and smoothly shaded dye.<br>
   <sub><strong>Shows:</strong> fluid simulation · MAT · bilinear interpolation · FRAME</sub><br>
   <code>RUN "/samples/g-smoke.bas"</code>
 </td>
-</tr>
-<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-fmandelbrot"></a>
   <a href="g-fmandelbrot.bas"><img src="showcase/g-fmandelbrot.png" alt="Mandelbrot Explorer running in AVL BASIC" width="100%"></a><br>
-  <strong>10. Mandelbrot Explorer</strong><br>
+  <strong>12. Mandelbrot Explorer</strong><br>
   Scroll up or down to zoom around the pointer, or left-click to zoom in and recenter.<br>
   <sub><strong>Shows:</strong> complex iteration · ON MOUSE WHEEL · MOUSEWHEEL · SCALE</sub><br>
   <code>RUN "/samples/g-fmandelbrot.bas"</code>
 </td>
+</tr>
+<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-chess960"></a>
   <a href="g-chess960.bas"><img src="showcase/g-chess960.png" alt="Chess960 Generator running in AVL BASIC" width="100%"></a><br>
-  <strong>11. Chess960 Generator</strong><br>
+  <strong>13. Chess960 Generator</strong><br>
   Generate legal Chess960 back ranks, rendered with real pieces and one-key rerolls.<br>
   <sub><strong>Shows:</strong> DEF SUB · constrained randomization · sprites</sub><br>
   <code>RUN "/samples/g-chess960.bas"</code>
 </td>
-</tr>
-<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-maze"></a>
   <a href="g-maze.bas"><img src="showcase/g-maze.png" alt="Maze Generator running in AVL BASIC" width="100%"></a><br>
-  <strong>12. Maze Generator</strong><br>
+  <strong>14. Maze Generator</strong><br>
   A fresh maze appears with its solution stitched through it in a dashed path.<br>
   <sub><strong>Shows:</strong> DFS/Prim · bit masks · path reconstruction</sub><br>
   <code>RUN "/samples/g-maze.bas"</code>
 </td>
+</tr>
+<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-jelly"></a>
   <a href="g-jelly.bas"><img src="showcase/g-jelly.png" alt="Jelly running in AVL BASIC" width="100%"></a><br>
-  <strong>13. Jelly</strong><br>
+  <strong>15. Jelly</strong><br>
   Ten thousand points fold into a living neon form.<br>
   <sub><strong>Shows:</strong> parametric plotting · offscreen rendering · FRAME</sub><br>
   <code>RUN "/samples/g-jelly.bas"</code>
 </td>
-</tr>
-<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-balls"></a>
   <a href="g-balls.bas"><img src="showcase/g-balls.png" alt="Colliding Balls running in AVL BASIC" width="100%"></a><br>
-  <strong>14. Colliding Balls</strong><br>
+  <strong>16. Colliding Balls</strong><br>
   Fifty numbered sprites bounce and collide without full clears.<br>
   <sub><strong>Shows:</strong> sprite collisions · dirty redraw · COLMODE</sub><br>
   <code>RUN "/samples/g-balls.bas"</code>
 </td>
+</tr>
+<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-ftree4"></a>
   <a href="g-ftree4.bas"><img src="showcase/g-ftree4.png" alt="Animated Tree running in AVL BASIC" width="100%"></a><br>
-  <strong>15. Animated Tree</strong><br>
+  <strong>17. Animated Tree</strong><br>
   Animated swaying tree redraws recursive branches each frame.<br>
   <sub><strong>Shows:</strong> simulated recursion · EVERY · offscreen rendering</sub><br>
   <code>RUN "/samples/g-ftree4.bas"</code>
 </td>
-</tr>
-<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-old-school"></a>
   <a href="g-old-school.bas"><img src="showcase/g-old-school.png" alt="Old-School Demo running in AVL BASIC" width="100%"></a><br>
-  <strong>16. Old-School Demo</strong><br>
+  <strong>18. Old-School Demo</strong><br>
   A demoscene postcard with a starfield, copper bars, sine scroller and original looping music.<br>
   <sub><strong>Shows:</strong> 3D starfield · SPRITE$ · sine scroller · AUDIO · WAV</sub><br>
   <code>RUN "/samples/g-old-school.bas"</code>
 </td>
+</tr>
+<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-bifurcation"></a>
   <a href="g-bifurcation.bas"><img src="showcase/g-bifurcation.png" alt="Bifurcation Explorer running in AVL BASIC" width="100%"></a><br>
-  <strong>17. Bifurcation Explorer</strong><br>
+  <strong>19. Bifurcation Explorer</strong><br>
   Explore chaos by clicking into a rainbow logistic-map bifurcation diagram.<br>
   <sub><strong>Shows:</strong> logistic map · Lyapunov exponent · mouse zoom</sub><br>
   <code>RUN "/samples/g-bifurcation.bas"</code>
 </td>
-</tr>
-<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-knot-light"></a>
   <a href="g-knot-light.bas"><img src="showcase/g-knot-light.png" alt="Procedural Knot Light running in AVL BASIC" width="100%"></a><br>
-  <strong>18. Procedural Knot Light</strong><br>
+  <strong>20. Procedural Knot Light</strong><br>
   A nearby mouse-controlled point light shades a smooth tubular knot drawn with GMESH SCENE. SPACE pauses rotation while the light stays active, C toggles the 60 FPS cap and ESC exits.<br>
   <sub><strong>Shows:</strong> GMESH · SCENE · parametric mesh · smooth normals · point lighting · MOUSE · depth buffer</sub><br>
   <code>RUN "/samples/g-knot-light.bas"</code>
 </td>
+</tr>
+<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-shadow-adaptive"></a>
   <a href="g-shadow-adaptive.bas"><img src="showcase/g-shadow-adaptive.png" alt="Arch Shadows running in AVL BASIC" width="100%"></a><br>
-  <strong>19. Arch Shadows</strong><br>
+  <strong>21. Arch Shadows</strong><br>
   Move the light with the mouse and watch the arch cast shadows across the floor.<br>
   <sub><strong>Shows:</strong> GTRIANGLE · cast shadows · shared calculations · conservative bounds · adaptive floor mesh</sub><br>
   <code>RUN "/samples/g-shadow-adaptive.bas"</code>
 </td>
-</tr>
-<tr>
 <td width="50%" valign="top">
   <a id="highlight-g-cloth"></a>
   <a href="g-cloth.bas"><img src="showcase/g-cloth.png" alt="Cloth running in AVL BASIC" width="100%"></a><br>
-  <strong>20. Cloth</strong><br>
+  <strong>22. Cloth</strong><br>
   Watch satin cloth fall and drape over a sphere in real time; SPACE pauses, R restarts the fall, and mouse dragging pulls the fabric while it runs.<br>
   <sub><strong>Shows:</strong> DEF SUB · DEF FN · LOCAL · array references · block IF · MAT · XPBD · GTRIANGLE · fixed-step physics · state interpolation · MOUSE · FRAME</sub><br>
   <code>RUN "/samples/g-cloth.bas"</code>
 </td>
-<td width="50%" valign="top">
-  <a id="highlight-g-kaykit-cabinet"></a>
-  <a href="g-kaykit-cabinet.bas"><img src="showcase/g-kaykit-cabinet.png" alt="Textured KayKit decorated cabinet running in AVL BASIC" width="100%"></a><br>
-  <strong>21. KayKit Decorated Cabinet</strong><br>
-  Import the decorated cabinet used in Room from a BASIC library that supplies its mesh DATA and loads its separate PNG texture. The display shows measured FPS. T toggles the texture, the mouse moves the light, SPACE pauses rotation, and ESC exits.<br>
-  <sub><strong>Shows:</strong> IMPORT · DATA · TMESH · SCENE · depth buffer · MOUSE · FRAME</sub><br>
-  <code>RUN "/samples/g-kaykit-cabinet.bas"</code>
-</td>
 </tr>
 <tr>
 <td width="50%" valign="top">
-  <a id="highlight-g-furniture-room"></a>
-  <a href="g-furniture-room.bas"><img src="showcase/g-furniture-room.png" alt="Furnished 3D room with textured furniture running in AVL BASIC" width="100%"></a><br>
-  <strong>22. KayKit Furniture Room</strong><br>
-  Walk through a furnished room with WASD and look around with the arrow keys. The scene loads eight textured furniture models with IMPORT and draws them with a shared depth buffer and a point light. The display shows measured FPS. Vertical sync starts on. V toggles it, and F toggles the 60 FPS cap.<br>
-  <sub><strong>Shows:</strong> IMPORT · DATA · FMESH · TMESH · SCENE · MESHPOSE · MESHCAMERA · MESHLIGHT · KEYDOWN · shared depth buffer</sub><br>
-  <code>RUN "/samples/g-furniture-room.bas"</code>
+  <a id="highlight-g-kaykit-cabinet"></a>
+  <a href="g-kaykit-cabinet.bas"><img src="showcase/g-kaykit-cabinet.png" alt="Textured KayKit decorated cabinet running in AVL BASIC" width="100%"></a><br>
+  <strong>23. KayKit Decorated Cabinet</strong><br>
+  Import the decorated cabinet used in Room from a BASIC library that supplies its mesh DATA and loads its separate PNG texture. The display shows measured FPS. T toggles the texture, the mouse moves the light, SPACE pauses rotation, and ESC exits.<br>
+  <sub><strong>Shows:</strong> IMPORT · DATA · TMESH · SCENE · depth buffer · MOUSE · FRAME</sub><br>
+  <code>RUN "/samples/g-kaykit-cabinet.bas"</code>
 </td>
 <td width="50%"></td>
 </tr>
@@ -329,7 +336,7 @@ demo.
 | <a id="sample-g-cube2"></a>[`g-cube2.bas`](g-cube2.bas) | Two solid cubes orbit in opposite phases using one mesh from DATA and a shared depth buffer. FPS is reported in the console. ESC exits. [Historical version with manual projection](historical/g-cube2-original.bas). | FMESH, SCENE, DATA, shared depth buffer |
 | <a id="sample-g-cube"></a><a id="sample-g-cube3"></a>[`g-cube3.bas`](g-cube3.bas) | A solid rotating cube uses one mesh from DATA and FMESH SCENE. [Original with DRAW and FILL](historical/g-cube3-original.bas) · [Later FTRIANGLE version](historical/g-cube.bas). | FMESH, SCENE, DATA, depth buffer |
 | <a id="sample-g-cube-mesh"></a>[`g-cube-mesh.bas`](g-cube-mesh.bas) | One cube from DATA shows flat color (1), Gouraud shading (2) and texture mapping (3). A line and a flat triangle pass through the cube using shared depth. L toggles the line and T toggles the triangle. Move the mouse to move the light, press SPACE to pause rotation or ESC to exit. | FMESH, GMESH, TMESH, SCENE, DATA, GLINE, FTRIANGLE, shared depth buffer, MOUSE |
-| <a id="sample-g-utah-teapot"></a>[`g-utah-teapot.bas`](g-utah-teapot.bas) | Martin Newell's Utah Teapot in Frank Crow's 1987 version, loaded from DATA. Press 1 for flat shading, 2 for Gouraud, L for the line and T for the triangle. Move the mouse to move the light, press SPACE to pause rotation or ESC to exit. | FMESH, GMESH, SCENE, DATA, GLINE, FTRIANGLE, shared depth buffer, MOUSE |
+| <a id="sample-g-utah-teapot"></a>[`g-utah-teapot.bas`](g-utah-teapot.bas) [★](#highlight-g-utah-teapot) | Martin Newell's Utah Teapot in Frank Crow's 1987 version, loaded from DATA. Press 1 for flat shading, 2 for Gouraud, L for the line and T for the triangle. Move the mouse to move the light, press SPACE to pause rotation or ESC to exit. | FMESH, GMESH, SCENE, DATA, GLINE, FTRIANGLE, shared depth buffer, MOUSE |
 | <a id="sample-g-kaykit-cabinet"></a>[`g-kaykit-cabinet.bas`](g-kaykit-cabinet.bas) [★](#highlight-g-kaykit-cabinet) | Import the decorated cabinet used in Room from a BASIC library that supplies its mesh DATA and loads its separate PNG texture. The display shows measured FPS. T toggles the texture, the mouse moves the light, SPACE pauses rotation, and ESC exits. | IMPORT, DATA, TMESH, SCENE, depth buffer, MOUSE, FRAME |
 | <a id="sample-g-furniture-room"></a>[`g-furniture-room.bas`](g-furniture-room.bas) [★](#highlight-g-furniture-room) | Walk through a furnished room with WASD and look around with the arrow keys. The scene loads eight textured furniture models with IMPORT and draws them with a shared depth buffer and a point light. The display shows measured FPS. Vertical sync starts on. V toggles it, and F toggles the 60 FPS cap. | IMPORT, DATA, FMESH, TMESH, SCENE, MESHPOSE, MESHCAMERA, MESHLIGHT, KEYDOWN, shared depth buffer |
 | <a id="sample-g-cube-tquad"></a>[`g-cube-tquad.bas`](g-cube-tquad.bas) | Eight vertices defined in DATA and six native perspective-correct TQUAD faces form a spinning textured cube with depth testing. | 3D projection, DATA, perspective correction, depth buffer, TQUAD |
@@ -498,7 +505,7 @@ program, then reads it back.
 | <a id="sample-powermul"></a>[`powermul.bas`](powermul.bas) | Computes arbitrary-precision integer powers by block multiplication. | DEF SUB, block multiplication, PRINT USING |
 | <a id="sample-rule30"></a>[`rule30.bas`](rule30.bas) | Prints 31 generations of Rule 30 with `#` and uses the imported function to evaluate the neighborhood `100`. | IMPORT, qualified functions, array references, cellular automata |
 
-★ Featured in the 22-example gallery.
+★ Featured in the 23-example gallery.
 
 ## Run from a shell
 

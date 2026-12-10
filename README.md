@@ -1,16 +1,15 @@
 # AVL BASIC
 
 <p align="center">
-  <img src="README.png" alt="AVL BASIC showcase: Dustline, ray tracer, and Arkanoid" width="900">
+  <a href="samples/g-furniture-room.bas"><img src="samples/showcase/g-furniture-room.png" alt="A furnished room rendered with textured meshes and a movable camera" width="48%"></a>
+  <a href="samples/g-utah-teapot.bas"><img src="samples/showcase/g-utah-teapot.png" alt="The Utah Teapot rendered with Gouraud shading in AVL BASIC" width="48%"></a>
 </p>
 
 AVL BASIC is a native Rust implementation of a classic-style BASIC system with
 line-numbered programs, immediate mode, an integrated full-screen editor and
 debugger, structured control flow, matrix operations, sequential data files,
-sprites, mouse and keyboard input, a complete built-in graphics environment
-with Gouraud shading, perspective-correct textured triangles and quads, shared
-depth testing, CPC-style sound synthesis, and modern
-audio playback.
+sprites, mouse and keyboard input, a built-in 2D and 3D graphics engine,
+CPC-style sound synthesis, and modern audio playback.
 
 The project is built around the Rust runtime: a fast native executable for
 daily use, packaged distribution, and source builds.
@@ -241,7 +240,7 @@ not mockups or engine screenshots:
 The [furnished-room example](samples/g-furniture-room.bas) loads eight models
 with `IMPORT` and lets you walk through the scene with a first-person camera.
 
-**[Explore all 22 visual highlights and the complete 161-program catalog →](samples/README.md)**
+**[Explore all 23 visual highlights and the complete 161-program catalog →](samples/README.md)**
 
 ## Download
 
