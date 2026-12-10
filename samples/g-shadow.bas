@@ -2,7 +2,7 @@
 105 REM Move the mouse to position the light.
 110 REM S toggles shadows; ESC exits.
 115 REM C toggles the 60 FPS limit.
-120 SCREEN : MODE 640 : RAD : PAPER RGB(9,13,21) : CLG : MOUSE ON
+120 MODE 640 : SCREEN : RAD : PAPER RGB(9,13,21) : CLG : MOUSE ON
 130 W=WIDTH : H=HEIGHT : FOC=520 : CY=230
 140 GN=96 : LIMIT=3.2 : NC=32 : RI=1 : RO=1.35 : PIERH=1 : THICK=.35
 150 GF=(GN+1)*(GN+1) : NV=GF+8*(NC+1)+32 : NT=2*GN*GN+8*NC+16

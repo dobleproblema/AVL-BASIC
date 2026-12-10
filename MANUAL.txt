@@ -22,7 +22,7 @@ Contents
 6.  - Graphics environment
 6.1 - Window and coordinates
 6.2 - Basic plotting
-6.3 - Figures and GTRIANGLE
+6.3 - Figures and depth
 6.4 - Colors
 6.5 - Automatic axes
 6.6 - Screenshots and graphics files
@@ -50,7 +50,7 @@ Contents
 Requirements
 - Prebuilt Windows package: Windows x64. No Rust toolchain or external runtime is required.
 - Prebuilt Linux package: x86-64, glibc 2.39 or later and `libasound.so.2`; graphics require X11 or XWayland. See the package's `README-FIRST.txt` for runtime requirements.
-- Prebuilt macOS package: Apple silicon (ARM64). The executable targets macOS 11.0 or later. It was tested on a MacBook Neo running macOS 27.
+- Prebuilt macOS package: Apple silicon (ARM64). The executable requires macOS 12.0 (Monterey) or later.
 - Building from source: Rust stable toolchain and a native desktop environment for the graphics window.
 - Sound uses the operating system's audio output. The file decoders are included in the executable; no external player or codec pack is needed. Linux uses the system audio stack (normally already present on a desktop, including `libasound.so.2`). Building on Linux also requires the corresponding development packages. If no output device is available, programs can continue with silent audio timing; see sections 7.1 and 7.2.
 
@@ -854,7 +854,13 @@ Quick notes
   FPS-limit wait; subsequent calls wait only if the program is running faster than
   the target. `fps` must be a positive number. Example: use `FRAME 60` in
   animation loops to cap rendering at about 60 FPS. Bare `FRAME` removes this cap.
-- `SCREEN SYNC ON` synchronizes explicit `FRAME` presentation with display refresh, in a window or fullscreen; `SCREEN SYNC OFF` disables the request and is the default. `ON` or `OFF` is required. Synchronization reduces tearing and irregular presentation but can add input-to-display latency. On Windows, GDI synchronizes with the desktop compositor. On Linux it uses X11 Present. On macOS, Metal synchronizes presentation through `CAMetalLayer`. Enabling synchronization with a native window reports an error if the required support is unavailable. With native windows disabled for headless execution, the setting is accepted without waiting for a physical display. If synchronized presentation fails, the error is reported and synchronization is disabled; a later `SCREEN SYNC ON` can request it again.
+- With `SCREEN SYNC OFF`, several rapid bare `FRAME` calls can share one
+  presentation on Windows (DXGI), macOS (Metal) and Linux (X11 or XWayland).
+  The display receives the latest image in the group. The interval is based
+  on the nominal refresh rate on Windows and Linux, and the maximum refresh
+  rate on macOS. If the interval is unknown, each call presents separately.
+  The program keeps running while an image is pending.
+- `SCREEN SYNC ON` synchronizes explicit `FRAME` presentation with display refresh, in a window or fullscreen; `SCREEN SYNC OFF` disables the request and is the default. `ON` or `OFF` is required. Synchronization reduces tearing and irregular presentation but can add input-to-display latency. On Windows, DXGI synchronizes the window’s swap chain. When DXGI is unavailable or fails, GDI synchronizes with the desktop compositor. On Linux it uses X11 Present. On macOS, Metal synchronizes presentation through `CAMetalLayer`. Enabling synchronization with a native window reports an error if the required support is unavailable. With native windows disabled for headless execution, the setting is accepted without waiting for a physical display. If synchronized presentation fails, the error is reported and synchronization is disabled; a later `SCREEN SYNC ON` can request it again.
 - Synchronization and the FPS cap are independent: both bare `FRAME` and `FRAME fps` honor `SCREEN SYNC ON`. Without a cap, synchronization can still wait for the display; with `FRAME 60`, both constraints apply. Neither guarantees 60 FPS: when drawing misses a refresh, the previous image remains visible for another refresh and motion can be less regular. An additional cap below the refresh rate can also leave repeated images. `SCREEN SYNC` does not synchronize `CLG`, immediate drawing, debugger inspection updates or the final program-end update.
 
 Choosing between an FPS cap and synchronization
@@ -871,7 +877,7 @@ The following examples draw the same bar for three seconds. Its position depends
 
 Example: animation capped at about 60 FPS without requesting synchronization. Useful for limiting work or when native SYNC support is unavailable; it does not itself prevent tearing.
 ```basic
-10 SCREEN : MODE 640,360 : SCREEN SYNC OFF
+10 MODE 640,360 : SCREEN : SCREEN SYNC OFF
 20 Started=TIME
 30 WHILE TIME-Started<3
 40   CLG OFFSCREEN : X=INT((TIME-Started)*120) MOD (WIDTH-24)
@@ -884,7 +890,7 @@ Example: animation capped at about 60 FPS without requesting synchronization. Us
 
 Example: synchronized presentation without an additional FPS cap. This is the recommended starting point for games and smooth scrolling.
 ```basic
-10 SCREEN : MODE 640,360 : SCREEN SYNC ON
+10 MODE 640,360 : SCREEN : SCREEN SYNC ON
 20 Started=TIME
 30 WHILE TIME-Started<3
 40   CLG OFFSCREEN : X=INT((TIME-Started)*120) MOD (WIDTH-24)
@@ -897,7 +903,7 @@ Example: synchronized presentation without an additional FPS cap. This is the re
 
 Example: synchronization with a maximum of 30 FPS for a simple animation where reducing work matters. Use `FRAME 60` if you prefer that maximum; a lower cap sacrifices smoothness compared with a faster refresh.
 ```basic
-10 SCREEN : MODE 640,360 : SCREEN SYNC ON
+10 MODE 640,360 : SCREEN : SCREEN SYNC ON
 20 Started=TIME
 30 WHILE TIME-Started<3
 40   CLG OFFSCREEN : X=INT((TIME-Started)*120) MOD (WIDTH-24)
@@ -910,7 +916,7 @@ Example: synchronization with a maximum of 30 FPS for a simple animation where r
 
 Example: presentation with neither synchronization nor a requested FPS cap. Useful for measuring this configuration or comparing drawing changes; it can produce tearing and use more resources.
 ```basic
-10 SCREEN : MODE 640,360 : SCREEN SYNC OFF
+10 MODE 640,360 : SCREEN : SCREEN SYNC OFF
 20 Started=TIME
 30 WHILE TIME-Started<3
 40   CLG OFFSCREEN : X=INT((TIME-Started)*120) MOD (WIDTH-24)
@@ -984,8 +990,21 @@ Quick notes (plotting)
 + FRECTANGLE x0,y0,x1,y1[,c] [ALPHA a]        Filled rectangle
 + TRIANGLE x0,y0,x1,y1,x2,y2[,c]    Triangle (outline)
 + FTRIANGLE x0,y0,x1,y1,x2,y2[,c] [ALPHA a]   Filled triangle
++ FTRIANGLE D,x0,y0,q0,x1,y1,q1,x2,y2,q2[,c]
+                                      Solid-color triangle with depth testing.
 + GTRIANGLE D,x0,y0,q0,r0,g0,b0,x1,y1,q1,r1,g1,b1,x2,y2,q2,r2,g2,b2
                                       Gouraud triangle with a depth buffer
++ GLINE D,x0,y0,q0,r0,g0,b0,x1,y1,q1,r1,g1,b1
+                                      Gouraud line with a depth buffer
++ FMESH D,V,F,C [SCENE]                     Indexed mesh with one color per face
++ GMESH D,V,F [SCENE]                       Indexed Gouraud mesh
++ TMESH gscr$,D,V,F,UV[,TINT]                 Projected indexed textured mesh
++ TMESH gscr$,D,V,F,UV SCENE                 Indexed textured mesh in model coordinates
++ MESHPOSE tx,ty,tz,rx,ry,rz[,scale]         Active model position, rotation and uniform scale
++ MESHCAMERA eyex,eyey,eyez,targetx,targety,targetz,focal[,near]
+                                      Camera position, target, focal length and near plane
++ MESHLIGHT lx,ly,lz,ambient,power,falloff[,highlights]
+                                      Point light and brightness settings
 + TRECTANGLE gscr$,x0,y0,x1,y1[,t] [ALPHA a]
                                       Textured filled rectangle (one full tile)
 + TRECTANGLE gscr$,x0,y0,x1,y1,u0,v0,u1,v1[,t] [ALPHA a]
@@ -1023,13 +1042,13 @@ Quick notes (figures)
 
 2D opacity with ALPHA
 
-`FRECTANGLE`, `FTRIANGLE`, `FCIRCLE`, `FCIRCLER`, `TRECTANGLE`, and the affine forms of `TTRIANGLE/TQUAD` accept an optional final `ALPHA a` clause. `SPRITE` and `SPRITE MOVE` use the same clause (6.7). It belongs to that single drawing call; it does not change a global graphics setting. `ALPHA` is a reserved word, like `TO` and `STEP`; use a different variable name, such as `OPACITY`.
+`FRECTANGLE`, the 2D form of `FTRIANGLE`, `FCIRCLE`, `FCIRCLER`, `TRECTANGLE`, and the affine forms of `TTRIANGLE/TQUAD` accept an optional final `ALPHA a` clause. `SPRITE` and `SPRITE MOVE` use the same clause (6.7). It belongs to that single drawing call; it does not change a global graphics setting. `ALPHA` is a reserved word, like `TO` and `STEP`; use a different variable name, such as `OPACITY`.
 
 - `a` is a numeric expression evaluated once, and must be finite and between 0 and 1 inclusive. Omitting the clause means 1 (opaque); 0 leaves destination colors unchanged. Invalid opacity produces an error before drawing.
 - Each RGB channel is rounded from `a*source+(1-a)*destination`. A texture's transparent color creates holes. For RGBA sprites, the effective `a` is the pixel's alpha divided by 255 and multiplied by the call's opacity (see 6.7).
 - Draw the background first, then objects and overlays in their desired 2D order. Rebuild or restore the scene each frame when fading or moving a translucent object: blending repeatedly onto the previous frame accumulates color.
 - The filled primitives blend each covered pixel once, including the shared diagonal of an affine `TQUAD`. They retain their clipping, coordinate, and graphics cursor rules. Opacity does not alter `INK`.
-- This clause is limited to the listed 2D commands. The depth-buffer forms of `TTRIANGLE/TQUAD` and `GTRIANGLE` do not accept `ALPHA`, including `ALPHA 1`; their existing depth and color-key behavior is unchanged. Outlines, `PLOT`, `DRAW`, `FILL`, text, and `CLG` do not accept it either.
+- This clause is limited to the listed 2D commands. The depth-buffer forms of `FTRIANGLE` and `TTRIANGLE/TQUAD`, `GTRIANGLE` and `GLINE` do not accept `ALPHA`, including `ALPHA 1`. Outlines, `PLOT`, `DRAW`, `FILL`, text, and `CLG` do not accept it either.
 
 ```basic
 10 SCREEN : MODE 640 : PAPER 4 : CLG
@@ -1066,6 +1085,29 @@ Example (the second triangle has greater `q` and covers the first where they ove
 80 SCREEN CLOSE : END
 ```
 
+FTRIANGLE with a single color and depth
+
+`FTRIANGLE D,x0,y0,q0,x1,y1,q1,x2,y2,q2[,c]` draws an opaque triangle in one color. It takes projected vertices and shares `D` with other depth-tested primitives and meshes. The optional color `c` uses the same format as in 2D and defaults to the current `INK`. Coordinates, viewport clipping, depth testing and cursor movement follow the `GTRIANGLE` rules.
+
+GLINE with Gouraud color and depth
+
+`GLINE` takes the depth array `D` followed by two projected endpoints with six numeric values each (`x,y,q,r,g,b`). It draws an opaque line one physical pixel wide. Inverse depth `q` interpolates along the segment, and RGB interpolates with perspective correction. The line and the depth-buffered triangles and meshes can hide each other when they share `D`.
+
+- The depth array dimensions, definition of `q` and depth comparison follow the `GTRIANGLE` rules above. If either endpoint has `q<=0`, the segment is skipped. Clip against the near plane before projection as needed.
+- Coordinates respect `ORIGIN` and `SCALE`, and the active viewport clips color and depth writes. `GLINE` ignores `MASK` and `PENWIDTH`.
+- `INK` is preserved. A valid call moves the cursor to the supplied second endpoint `(x1,y1)` in user coordinates, including when the segment is occluded, outside the viewport or skipped. The array and finite numeric arguments are validated before drawing or moving the cursor.
+
+In this example, the segment passes behind the left half of the triangle and in front of the right half.
+
+```basic
+10 SCREEN : MODE 640
+20 DIM D(WIDTH-1,HEIGHT-1)
+30 PAPER 0 : CLG : MAT D=0
+40 FTRIANGLE D,140,100,.5,500,100,.5,320,380,.5,RGB(35,90,160)
+50 GLINE D,70,200,.25,255,90,65,570,200,.75,255,235,140
+60 FRAME : PAUSE 2 : SCREEN CLOSE : END
+```
+
 TTRIANGLE/TQUAD: perspective textures, depth, and vertex lighting
 
 Without the optional final transparent color, the affine forms take 13 arguments for `TTRIANGLE` and 17 for `TQUAD`. Add an unindexed numeric depth array `D` after the texture string and supply `x,y,q,u,v` for each vertex to enable perspective-correct texture mapping and depth testing: 17 arguments for `TTRIANGLE`, or 22 for `TQUAD`. Add three color multipliers to every vertex (`x,y,q,u,v,r,g,b`) for texture modulation: 26 or 34 arguments respectively. Either all vertices supply RGB or none do. An optional final `t` adds one argument to any of these forms; it never replaces a vertex multiplier.
@@ -1077,7 +1119,7 @@ Without the optional final transparent color, the affine forms take 13 arguments
 - Any vertex with `q<=0` skips the entire primitive, including both halves of a quad. Near-plane clipping remains the program's responsibility. Both vertex orders draw; `MASK` and `PENWIDTH` are ignored, and `INK` is preserved.
 - All arguments, the texture, and the depth array's type and full-screen shape are validated before any color/depth writes or cursor change. Even the fourth vertex of a quad is validated before either half draws. Non-finite numeric arguments raise an error. A valid call leaves the graphics cursor at the last supplied vertex, including when no pixels are drawn.
 
-`samples/g-cube-tquad.bas` reads its eight vertices and six face connections from `DATA`, following the other cube examples. It demonstrates native perspective correction and depth testing with one `TQUAD` per cube face, using `q=1/Z3` after projection and clearing its depth buffer each frame.
+`samples/g-cube-tquad.bas` reads its eight vertices and six face connections from `DATA`. It uses `q=1/Z3` after projection and clears the depth buffer each frame. Press T to switch between `TMESH` and six `TQUAD` calls, and C to toggle the 60 FPS cap.
 
 `samples/g-tunnel-tquad.bas` uses two boundary rings and 48 native perspective-correct `TQUAD` walls, with inverse depth proportional to each ring's projected radius. This removes subdivisions along the tunnel's depth; angular segments remain necessary to represent its cylindrical shape. Its cylinder mapping replaces the former logarithmic radial UV mapping.
 
@@ -1086,6 +1128,55 @@ Without the optional final transparent color, the affine forms take 13 arguments
 `samples/g-texture-transparent.bas` builds one magenta-backed grille with `SPRITE$` for a compact 2D comparison over a checkerboard. Four columns show `TRECTANGLE` with automatic UVs, `TRECTANGLE` with explicit repeating UVs, `TTRIANGLE`, and `TQUAD`. Two rows compare opaque calls with calls that add final color `6` (magenta), revealing the background through the grille. ESC exits. Continue with `samples/g-cube-transparent.bas` for perspective textures and shared depth.
 
 `samples/g-dungeon.bas` and `samples/g-dungeon-cpc.bas` use one unlit texture for the floor and one for the ceiling. A mesh of fixed world tiles uses torch light precalculated at its vertices, so the warm pools of light stay in place as the camera moves or turns. Only a gentle time-based flicker changes their brightness. Native `TQUAD` supplies perspective correction and RGB interpolation; tiles crossing the near plane have their original triangles clipped separately, preserving the same light field. Q adjusts wall resolution while the lighting mesh stays fixed. Walls and object occlusion retain their existing raycasting path.
+
+Indexed meshes with shared depth
+
+`FMESH`, `GMESH` and `TMESH` draw indexed meshes in face order. For `nv` vertices, `nf` faces and `nc` corners per face, declare `DIM D(WIDTH-1,HEIGHT-1),F(nf-1,nc-1)`. Each row of `F` holds integer indices into the vertex array `V` in corner order. Every face in a call has three corners or every face has four. Use convex planar quads with corners in boundary order. The diagonal from corner 0 to corner 2 splits a quad into triangles. Pass whole arrays by name. All three commands read full zero-based arrays independently of `MAT BASE`.
+
+- `FMESH D,V,F,C` takes projected `x,y,q` in `V(nv-1,2)` and one color `r,g,b` per face in `C(nf-1,2)`. Use channels in 0..255. `FMESH D,V,F,C SCENE` takes local `x,y,z` in the first three columns of a 3-, 6- or 9-column vertex array. It shades once at the average position of the face's corners. Winding sets the face normal by the right-hand rule. Use counterclockwise order as seen from outside to point the normal outward. Both halves of a quad use the same color.
+- `GMESH D,V,F` takes projected `x,y,q,r,g,b` in `V(nv-1,5)` and interpolates RGB with perspective correction. `GMESH D,V,F SCENE` takes local `x,y,z,nx,ny,nz,r,g,b` in `V(nv-1,8)`. Supply a unit normal and base RGB in 0..255 per vertex. The active light modulates the base color at each vertex.
+- `TMESH gscr$,D,V,F,UV[,TINT]` takes projected `x,y,q` in `V(nv-1,2)`. `UV(nf-1,nc-1,1)` holds texel coordinates per face corner, so shared positions can use different UVs on neighboring faces. Optional `TINT(nf-1,nc-1,2)` specifies RGB multipliers per corner. `TMESH gscr$,D,V,F,UV SCENE` takes local `x,y,z`. With three columns it lights the face at its center using its geometric normal, as in `FMESH`. Six columns supply unit normals for per-vertex lighting, and nine columns also supply RGB multipliers in the last three columns. The base multiplier color is white for three or six columns. The texture is opaque RGB in either form, and UV and RGB are interpolated with perspective correction.
+
+Projected `FMESH` and `GMESH` omit a triangle with `q<=0` at a corner. Projected `TMESH` omits the whole face in that case. The model-space forms transform the mesh, clip the triangles at the camera's near plane and project the result. New vertices on the cut inherit interpolated RGB or UV where applicable. All forms use the active graphics viewport, validate the mesh before writing pixels and can share `D` with the depth-buffered triangle and quad commands. Clear with `CLG OFFSCREEN : MAT D=0` once per frame, draw the scene and present with `FRAME`.
+
+Active scene
+
+`SCENE` at the end of a mesh command uses the active model pose, camera and light. Set all three before drawing. An incomplete scene reports which setting command is needed. The scene persists across `CLG`, `FRAME` and `MODE`. A fresh `RUN` or `CLEAR` resets it.
+
+The three setting commands take comma-separated numeric expressions. Each successful call replaces its active setting after evaluating and validating the arguments. An omitted last argument takes its default on every call.
+
+- `MESHPOSE tx,ty,tz,rx,ry,rz[,scale]` applies a positive uniform scale, right-handed rotations around X, Y and Z in that order, then translation. Rotation values follow `RAD` or `DEG` at draw time. Scale defaults to 1.
+- `MESHCAMERA eyex,eyey,eyez,targetx,targety,targetz,focal[,near]` specifies where the camera is and where it looks. Eye and target must differ. Focal length in pixels and near distance must be positive. Near defaults to .1. The image is centered at `WIDTH/2,HEIGHT/2`. World +Y determines up, with +Z used for a camera looking exactly along Y.
+- `MESHLIGHT lx,ly,lz,ambient,power,falloff[,highlights]` specifies a point light in world coordinates. Ambient, power and falloff must be nonnegative. Diffuse brightness depends on the angle to the light and its distance, and multiplies the base color or texture tint. Highlights defaults to 0, which disables compression. A value between 0 and 1 softens brightness above that threshold. A value of 1 caps brightness at 1. Use `MESHLIGHT 0,0,0,1,0,0` for ambient-only light at full brightness.
+
+This example loads a triangle from `DATA` and draws it three times with the same camera and light.
+
+```basic
+10 SCREEN : MODE 640 : RAD : MAT BASE 0
+20 DIM D(WIDTH-1,HEIGHT-1),V(2,8),F(0,2),C(0,2),UV(0,2,1)
+30 MAT READ V,F,C : FOR I=0 TO 2 : READ UV(0,I,0),UV(0,I,1) : NEXT I
+40 INK RGB(225,186,100) : FRECTANGLE 0,0,15,15
+50 INK RGB(86,125,179) : FRECTANGLE 1,1,7,7 : FRECTANGLE 8,8,14,14
+60 TEX$=SPRITE$(0,0,15,15)
+70 RX=0 : RY=.15 : RZ=0
+75 EYEZ=4 : FOC=380 : NEARZ=.1
+80 MESHCAMERA 0,0,EYEZ,0,0,0,FOC,NEARZ
+85 LX=-1 : LY=2 : LZ=3 : AMBIENT=.25 : POWER=1.4 : FALLOFF=.2 : HILITE=.85
+90 MESHLIGHT LX,LY,LZ,AMBIENT,POWER,FALLOFF,HILITE
+100 PAPER RGB(7,10,18) : CLG OFFSCREEN : MAT D=0
+110 MESHPOSE -2,0,0,RX,RY,RZ : FMESH D,V,F,C SCENE
+120 MESHPOSE 0,0,0,RX,RY,RZ : GMESH D,V,F SCENE
+130 MESHPOSE 2,0,0,RX,RY,RZ : TMESH TEX$,D,V,F,UV SCENE
+140 FRAME : PAUSE 2 : SCREEN CLOSE : END
+150 DATA -.75,-.65,0,0,0,1,255,170,135
+160 DATA .75,-.65,0,0,0,1,145,240,165
+170 DATA 0,.75,0,0,0,1,160,195,255
+180 DATA 0,1,2
+190 DATA 235,180,120
+200 DATA 0,0,15,0,8,15
+```
+
+`samples/g-cube-mesh.bas` loads a cube once and switches between the three mesh commands with 1, 2 and 3. Move the light with the mouse and pause rotation with SPACE. A `GLINE` segment and a flat `FTRIANGLE` pass through the cube using the same depth array in all three modes. Both start enabled. Press L to toggle the line and T to toggle the triangle. For a procedural curved mesh, `samples/g-knot-light.bas` draws the knot with `GMESH D,V,F SCENE`. The historical version, `samples/historical/g-knot-light-original.bas`, projects the vertices in BASIC and uses T to compare `GMESH` with the `GTRIANGLE` loop. In both versions, C toggles the 60 FPS cap.
 
 6.4 Colors
 
@@ -1935,6 +2026,7 @@ Each endpoint can be a number or root label, for example `LIST Start-Finished`, 
 Notes on `EDIT`
 - `EDIT` with no line number lets you browse and modify the whole program. F12 applies changes in memory and exits; Esc discards them. Use `SAVE` to write the program to disk.
 - In the full-screen editor, the arrow keys, Home/End and PageUp/PageDown navigate the text; Ctrl+Home/Ctrl+End jump to the start/end of the program. Shift+arrows select text; F3 undoes, F4 redoes, F5 copies, F6 pastes, F7/F8 finds/replaces and F9 renumbers the visible buffer.
+- On macOS, the mouse wheel or a two-finger scroll moves the cursor like the arrow keys. Terminal must allow mouse reporting.
 - `EDIT n` allows modifying both the code and the line number. Enter applies the changes. If you leave only the number with no code, the line is deleted. Esc cancels and leaves the line unchanged.
 - Full-screen `EDIT` requires interactive terminal support; in environments without this support, it is not available.
 - Applying `EDIT n` normalizes the line and propagates variable style changes throughout the program. The full-screen editor keeps existing forms and normalizes their references when F12 is applied.

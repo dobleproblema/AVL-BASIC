@@ -1,11 +1,11 @@
 use crate::error::{BasicError, BasicResult, ErrorCode};
-use crate::fonts::{font_dimensions, glyph_chars, glyph_rows, FontKind};
+use crate::fonts::{FontKind, font_dimensions, glyph_chars, glyph_rows};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 #[path = "graphics/gscr.rs"]
 mod gscr;
-use gscr::{parse_rgb as parse_gscr, Encoding, Image};
+use gscr::{Encoding, Image, parse_rgb as parse_gscr};
 
 #[cfg(target_arch = "x86_64")]
 #[path = "graphics/gouraud.rs"]
@@ -102,6 +102,52 @@ struct PerspectiveTextureRaster {
     attribute_dx: [f64; 6],
     attribute_dy: [f64; 6],
     row_attributes: [f64; 6],
+}
+
+#[derive(Clone, Copy)]
+struct PreparedPerspectiveTextureTriangle {
+    raster: PerspectiveTextureRaster,
+    white: bool,
+}
+
+struct PreparedPerspectiveTexturePolygon<const T: usize> {
+    triangles: [Option<PreparedPerspectiveTextureTriangle>; T],
+    endpoint: (f64, f64),
+}
+
+pub(crate) struct PreparedTextureMesh {
+    triangles: Vec<PreparedPerspectiveTextureTriangle>,
+    endpoint: Option<(f64, f64)>,
+}
+
+struct DepthRaster<const ATTRS: usize> {
+    left: usize,
+    right: usize,
+    bottom: usize,
+    top: usize,
+    weight_dx: [f64; 3],
+    weight_dy: [f64; 3],
+    row_weights: [f64; 3],
+    attribute_dx: [f64; ATTRS],
+    attribute_dy: [f64; ATTRS],
+    row_attributes: [f64; ATTRS],
+}
+
+pub(crate) struct PreparedGouraudMesh {
+    triangles: Vec<DepthRaster<4>>,
+    endpoint: Option<(f64, f64)>,
+}
+
+pub(crate) struct PreparedFlatMesh {
+    triangles: Vec<(DepthRaster<1>, u32)>,
+    endpoint: Option<(f64, f64)>,
+}
+
+struct DepthLinePixel {
+    x: usize,
+    y: usize,
+    q: f64,
+    rgb: u32,
 }
 
 impl Texture {
@@ -1240,6 +1286,69 @@ impl Graphics {
         depth_height: usize,
         transparent: Option<i32>,
     ) -> BasicResult<()> {
+        self.validate_depth_buffer(depth, depth_width, depth_height)?;
+        let polygon = self.prepare_perspective_textured_polygon(vertices, triangles)?;
+        let transparent = transparent.map(resolve_color_number);
+        for triangle in polygon.triangles.into_iter().flatten() {
+            self.draw_prepared_texture_triangle(
+                texture,
+                triangle,
+                depth,
+                depth_height,
+                transparent,
+            );
+        }
+        self.move_depth_primitive_cursor(polygon.endpoint);
+        Ok(())
+    }
+
+    pub(crate) fn prepare_perspective_texture_mesh<const V: usize, const T: usize>(
+        &self,
+        faces: impl Iterator<Item = BasicResult<[[f64; 8]; V]>>,
+        face_triangles: [[usize; 3]; T],
+    ) -> BasicResult<PreparedTextureMesh> {
+        let mut triangles = Vec::new();
+        let mut endpoint = None;
+        // Preparation can fail even with finite input, so finish the entire
+        // mesh before writing any color or depth.
+        for face in faces {
+            let polygon = self.prepare_perspective_textured_polygon(face?, face_triangles)?;
+            triangles
+                .try_reserve(polygon.triangles.iter().flatten().count())
+                .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
+            triangles.extend(polygon.triangles.into_iter().flatten());
+            endpoint = Some(polygon.endpoint);
+        }
+        Ok(PreparedTextureMesh {
+            triangles,
+            endpoint,
+        })
+    }
+
+    pub(crate) fn draw_prepared_perspective_texture_mesh(
+        &mut self,
+        texture: &Texture,
+        mesh: PreparedTextureMesh,
+        depth: &mut [f64],
+        depth_width: usize,
+        depth_height: usize,
+    ) -> BasicResult<()> {
+        self.validate_depth_buffer(depth, depth_width, depth_height)?;
+        for triangle in mesh.triangles {
+            self.draw_prepared_texture_triangle(texture, triangle, depth, depth_height, None);
+        }
+        if let Some(endpoint) = mesh.endpoint {
+            self.move_depth_primitive_cursor(endpoint);
+        }
+        Ok(())
+    }
+
+    fn validate_depth_buffer(
+        &self,
+        depth: &[f64],
+        depth_width: usize,
+        depth_height: usize,
+    ) -> BasicResult<()> {
         let expected_len = depth_width
             .checked_mul(depth_height)
             .ok_or_else(|| BasicError::new(ErrorCode::InvalidValue))?;
@@ -1252,6 +1361,14 @@ impl Graphics {
         {
             return Err(BasicError::new(ErrorCode::InvalidValue));
         }
+        Ok(())
+    }
+
+    fn prepare_perspective_textured_polygon<const V: usize, const T: usize>(
+        &self,
+        vertices: [[f64; 8]; V],
+        triangles: [[usize; 3]; T],
+    ) -> BasicResult<PreparedPerspectiveTexturePolygon<T>> {
         if vertices.iter().flatten().any(|value| !value.is_finite()) {
             return Err(BasicError::new(ErrorCode::InvalidArgument));
         }
@@ -1270,61 +1387,72 @@ impl Graphics {
         if vertices.iter().flatten().any(|value| !value.is_finite()) {
             return Err(BasicError::new(ErrorCode::InvalidArgument));
         }
-        let white = triangles.map(|indices| {
-            indices.iter().all(|index| {
-                vertices[*index][5..]
-                    .iter()
-                    .all(|channel| *channel == 255.0)
-            })
-        });
-        let mut rasters = [None; T];
-        for ((raster, indices), white) in rasters.iter_mut().zip(triangles).zip(white) {
+        let mut prepared = [None; T];
+        let drawable = vertices.iter().all(|vertex| vertex[2] > 0.0);
+        for (entry, indices) in prepared.iter_mut().zip(triangles) {
             let triangle = indices.map(|index| vertices[index]);
-            *raster = if white {
+            let white = triangle
+                .iter()
+                .all(|vertex| vertex[5..].iter().all(|channel| *channel == 255.0));
+            let raster = if white {
                 self.prepare_perspective_texture::<false>(triangle)?
             } else {
                 self.prepare_perspective_texture::<true>(triangle)?
             };
-        }
-        let transparent = transparent.map(resolve_color_number);
-        if vertices.iter().all(|vertex| vertex[2] > 0.0) {
-            for (raster, white) in rasters.into_iter().zip(white) {
-                if let Some(raster) = raster {
-                    // Neutral lighting is an exact identity: use the sampled
-                    // texel directly, even when RGB interpolation would drift.
-                    match (white, transparent) {
-                        (true, None) => self.raster_perspective_texture::<false, false>(
-                            texture,
-                            raster,
-                            depth,
-                            depth_height,
-                            0,
-                        ),
-                        (false, None) => self.raster_perspective_texture::<true, false>(
-                            texture,
-                            raster,
-                            depth,
-                            depth_height,
-                            0,
-                        ),
-                        (true, Some(key)) => self.raster_perspective_texture::<false, true>(
-                            texture,
-                            raster,
-                            depth,
-                            depth_height,
-                            key,
-                        ),
-                        (false, Some(key)) => self.raster_perspective_texture::<true, true>(
-                            texture,
-                            raster,
-                            depth,
-                            depth_height,
-                            key,
-                        ),
-                    }
-                }
+            if drawable {
+                *entry = raster.map(|raster| PreparedPerspectiveTextureTriangle { raster, white });
             }
         }
+        Ok(PreparedPerspectiveTexturePolygon {
+            triangles: prepared,
+            endpoint,
+        })
+    }
+
+    fn draw_prepared_texture_triangle(
+        &mut self,
+        texture: &Texture,
+        triangle: PreparedPerspectiveTextureTriangle,
+        depth: &mut [f64],
+        depth_height: usize,
+        transparent: Option<u32>,
+    ) {
+        let PreparedPerspectiveTextureTriangle { raster, white } = triangle;
+        // Neutral lighting is an exact identity even when RGB interpolation
+        // would drift. Use the sampled texel directly on this path.
+        match (white, transparent) {
+            (true, None) => self.raster_perspective_texture::<false, false>(
+                texture,
+                raster,
+                depth,
+                depth_height,
+                0,
+            ),
+            (false, None) => self.raster_perspective_texture::<true, false>(
+                texture,
+                raster,
+                depth,
+                depth_height,
+                0,
+            ),
+            (true, Some(key)) => self.raster_perspective_texture::<false, true>(
+                texture,
+                raster,
+                depth,
+                depth_height,
+                key,
+            ),
+            (false, Some(key)) => self.raster_perspective_texture::<true, true>(
+                texture,
+                raster,
+                depth,
+                depth_height,
+                key,
+            ),
+        }
+    }
+
+    fn move_depth_primitive_cursor(&mut self, endpoint: (f64, f64)) {
         let (cx, cy) = if self.scale.is_some() {
             self.user_to_canvas(endpoint.0, endpoint.1)
         } else {
@@ -1336,7 +1464,6 @@ impl Graphics {
         self.cursor_y = (self.height as i32 - 1).saturating_sub(cy);
         self.cursor_user_x = endpoint.0;
         self.cursor_user_y = endpoint.1;
-        Ok(())
     }
 
     fn prepare_perspective_texture<const MODULATE: bool>(
@@ -1458,7 +1585,11 @@ impl Graphics {
                 // SAFETY: the feature was checked once for this triangle.
                 unsafe {
                     self.raster_perspective_texture_avx::<TRANSPARENT>(
-                        texture, raster, depth, depth_height, transparent,
+                        texture,
+                        raster,
+                        depth,
+                        depth_height,
+                        transparent,
                     );
                 }
                 return;
@@ -1493,7 +1624,10 @@ impl Graphics {
         let samples = _mm256_cvtepi32_pd(_mm_unpacklo_epi16(words, zero));
         // SAFETY: entries 1..5 are in bounds. The first lane is discarded.
         let light = unsafe { _mm256_loadu_pd(light.as_ptr().add(1)) };
-        let normalized = _mm256_min_pd(_mm256_max_pd(light, _mm256_setzero_pd()), _mm256_set1_pd(255.0));
+        let normalized = _mm256_min_pd(
+            _mm256_max_pd(light, _mm256_setzero_pd()),
+            _mm256_set1_pd(255.0),
+        );
         let product = _mm256_mul_pd(samples, normalized);
         let scaled = _mm256_mul_pd(product, _mm256_set1_pd(1.0 / 255.0));
         let channels = _mm256_cvttpd_epi32(_mm256_add_pd(scaled, _mm256_set1_pd(0.5)));
@@ -1532,7 +1666,11 @@ impl Graphics {
         transparent: u32,
     ) {
         self.raster_perspective_texture_kernel::<MODULATE, TRANSPARENT, FINITE_VALUES, false>(
-            texture, raster, depth, depth_height, transparent
+            texture,
+            raster,
+            depth,
+            depth_height,
+            transparent,
         );
     }
 
@@ -1547,7 +1685,11 @@ impl Graphics {
         transparent: u32,
     ) {
         self.raster_perspective_texture_kernel::<true, TRANSPARENT, true, true>(
-            texture, raster, depth, depth_height, transparent
+            texture,
+            raster,
+            depth,
+            depth_height,
+            transparent,
         );
     }
 
@@ -1815,22 +1957,262 @@ impl Graphics {
         depth_width: usize,
         depth_height: usize,
     ) -> BasicResult<()> {
-        let expected_len = depth_width
-            .checked_mul(depth_height)
-            .ok_or_else(|| BasicError::new(ErrorCode::InvalidValue))?;
-        if depth_width == 0
-            || depth_height == 0
-            || depth_width != self.width
-            || depth_height != self.height
-            || depth.len() != expected_len
-            || self.buffer.len() != expected_len
-        {
-            return Err(BasicError::new(ErrorCode::InvalidValue));
+        self.validate_depth_buffer(depth, depth_width, depth_height)?;
+        let endpoint = (vertices[2][0], vertices[2][1]);
+        let vertices = self.map_depth_vertices(vertices)?;
+        self.gouraud_triangle_raster::<true>(vertices, depth, depth_height)?;
+        self.move_depth_primitive_cursor(endpoint);
+        Ok(())
+    }
+
+    pub(crate) fn flat_depth_triangle(
+        &mut self,
+        vertices: [[f64; 3]; 3],
+        color: Option<i32>,
+        depth: &mut [f64],
+        depth_width: usize,
+        depth_height: usize,
+    ) -> BasicResult<()> {
+        self.validate_depth_buffer(depth, depth_width, depth_height)?;
+        let endpoint = (vertices[2][0], vertices[2][1]);
+        if let Some(raster) = self.prepare_flat_raster(vertices)? {
+            let color = color
+                .map(resolve_color_number)
+                .unwrap_or(self.current_color);
+            self.raster_depth_scalar(raster, depth, depth_height, color);
         }
+        self.move_depth_primitive_cursor(endpoint);
+        Ok(())
+    }
+
+    /// Draw a one-pixel Gouraud segment into the same depth buffer as triangles.
+    ///
+    /// Scan the inclusive range of pixels along the major axis, sampling at
+    /// their centers clamped to the segment. Floor the resulting minor
+    /// coordinate. Interpolate inverse depth and depth-weighted RGB in
+    /// projected screen distance.
+    pub fn gouraud_line(
+        &mut self,
+        vertices: [[f64; 6]; 2],
+        depth: &mut [f64],
+        depth_width: usize,
+        depth_height: usize,
+    ) -> BasicResult<()> {
+        self.validate_depth_buffer(depth, depth_width, depth_height)?;
+        let endpoint = (vertices[1][0], vertices[1][1]);
+        let vertices = self.map_depth_vertices(vertices)?;
+        let pixels = self.prepare_gouraud_line(vertices)?;
+        for DepthLinePixel { x, y, q, rgb } in pixels {
+            let depth_index = x * depth_height + y;
+            if depth_wins(q, depth[depth_index]) {
+                depth[depth_index] = q;
+                let canvas_row = (self.height - 1 - y) * self.width;
+                self.buffer[canvas_row + x] = rgb;
+                self.buffer_dirty = true;
+            }
+        }
+        self.move_depth_primitive_cursor(endpoint);
+        Ok(())
+    }
+
+    fn prepare_gouraud_line(
+        &self,
+        mut vertices: [[f64; 6]; 2],
+    ) -> BasicResult<Vec<DepthLinePixel>> {
+        let dx = vertices[1][0] - vertices[0][0];
+        let dy = vertices[1][1] - vertices[0][1];
+        if !dx.is_finite() || !dy.is_finite() {
+            return Err(BasicError::new(ErrorCode::InvalidArgument));
+        }
+        let major = usize::from(dy.abs() > dx.abs());
+        let minor = 1 - major;
+        // A zero-length segment keeps the nearer point. Equal depth keeps A.
+        if vertices[0][major] > vertices[1][major]
+            || (dx == 0.0 && dy == 0.0 && vertices[0][2] < vertices[1][2])
+        {
+            vertices.swap(0, 1);
+        }
+        let [a, b] = vertices;
+        let [attrs_a, attrs_b] = vertices.map(depth_weighted_rgb);
+        let attribute_delta: [f64; 4] = std::array::from_fn(|i| attrs_b[i] - attrs_a[i]);
+        if attrs_a
+            .iter()
+            .chain(&attrs_b)
+            .chain(&attribute_delta)
+            .any(|value| !value.is_finite())
+        {
+            return Err(BasicError::new(ErrorCode::InvalidArgument));
+        }
+        if a[2] <= 0.0 || b[2] <= 0.0 {
+            return Ok(Vec::new());
+        }
+
+        let screen_top = self.height as i32 - 1;
+        let low = [
+            self.w_left.max(0) as f64,
+            (screen_top - self.w_bottom).max(0) as f64,
+        ];
+        let high = [
+            self.w_right.min(self.width as i32 - 1) as f64,
+            (screen_top - self.w_top).min(screen_top) as f64,
+        ];
+        let first = a[major].floor().max(low[major]);
+        let last = b[major].floor().min(high[major]);
+        if first > last
+            || a[minor].max(b[minor]).floor() < low[minor]
+            || a[minor].min(b[minor]).floor() > high[minor]
+        {
+            return Ok(Vec::new());
+        }
+        let (first, last) = (first as usize, last as usize);
+        let mut pixels = Vec::new();
+        pixels
+            .try_reserve_exact(last - first + 1)
+            .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
+        let span = b[major] - a[major];
+        let minor_delta = b[minor] - a[minor];
+        for index in first..=last {
+            let t = if span == 0.0 {
+                0.0
+            } else {
+                ((index as f64 + 0.5).clamp(a[major], b[major]) - a[major]) / span
+            };
+            // Work from the nearer endpoint to avoid cancellation near either end.
+            let interpolate = |start: f64, end: f64, delta: f64| {
+                if t <= 0.5 {
+                    start + delta * t
+                } else {
+                    end - delta * (1.0 - t)
+                }
+            };
+            let other = interpolate(a[minor], b[minor], minor_delta).floor();
+            if !other.is_finite() {
+                return Err(BasicError::new(ErrorCode::InvalidArgument));
+            }
+            if other < low[minor] || other > high[minor] {
+                continue;
+            }
+            let [q, r, g, b] =
+                std::array::from_fn(|i| interpolate(attrs_a[i], attrs_b[i], attribute_delta[i]));
+            let channels = [r / q, g / q, b / q];
+            if !q.is_finite() || q <= 0.0 || channels.iter().any(|channel| !channel.is_finite()) {
+                return Err(BasicError::new(ErrorCode::InvalidArgument));
+            }
+            let mut xy = [0; 2];
+            xy[major] = index;
+            xy[minor] = other as usize;
+            pixels.push(DepthLinePixel {
+                x: xy[0],
+                y: xy[1],
+                q,
+                rgb: rounded_rgb(channels),
+            });
+        }
+        Ok(pixels)
+    }
+
+    pub(crate) fn prepare_gouraud_mesh(
+        &self,
+        faces: impl Iterator<Item = BasicResult<[[f64; 6]; 3]>>,
+        face_count: usize,
+    ) -> BasicResult<PreparedGouraudMesh> {
+        let mut triangles = Vec::new();
+        triangles
+            .try_reserve_exact(face_count)
+            .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
+        let mut endpoint = None;
+        // Every face must be valid before any face can write color or depth.
+        for face in faces {
+            let vertices = face?;
+            if let Some(raster) = self.prepare_gouraud_raster(self.map_depth_vertices(vertices)?)? {
+                triangles
+                    .try_reserve(1)
+                    .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
+                triangles.push(raster);
+            }
+            endpoint = Some((vertices[2][0], vertices[2][1]));
+        }
+        Ok(PreparedGouraudMesh {
+            triangles,
+            endpoint,
+        })
+    }
+
+    pub(crate) fn draw_prepared_gouraud_mesh(
+        &mut self,
+        mesh: PreparedGouraudMesh,
+        depth: &mut [f64],
+        depth_width: usize,
+        depth_height: usize,
+    ) -> BasicResult<()> {
+        self.validate_depth_buffer(depth, depth_width, depth_height)?;
+        for raster in mesh.triangles {
+            self.raster_gouraud::<true>(raster, depth, depth_height);
+        }
+        if let Some(endpoint) = mesh.endpoint {
+            self.move_depth_primitive_cursor(endpoint);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn prepare_flat_mesh(
+        &self,
+        faces: impl Iterator<Item = BasicResult<([[f64; 3]; 3], [f64; 3])>>,
+        face_count: usize,
+    ) -> BasicResult<PreparedFlatMesh> {
+        let mut triangles = Vec::new();
+        triangles
+            .try_reserve_exact(face_count)
+            .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
+        let mut endpoint = None;
+        // Validate every triangle before touching either buffer.
+        for face in faces {
+            let (vertices, color) = face?;
+            if color
+                .iter()
+                .any(|channel| !channel.is_finite() || *channel < 0.0)
+            {
+                return Err(BasicError::new(ErrorCode::InvalidArgument));
+            }
+            if let Some(raster) = self.prepare_flat_raster(vertices)? {
+                triangles
+                    .try_reserve(1)
+                    .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
+                triangles.push((raster, rounded_rgb(color)));
+            }
+            endpoint = Some((vertices[2][0], vertices[2][1]));
+        }
+        Ok(PreparedFlatMesh {
+            triangles,
+            endpoint,
+        })
+    }
+
+    pub(crate) fn draw_prepared_flat_mesh(
+        &mut self,
+        mesh: PreparedFlatMesh,
+        depth: &mut [f64],
+        depth_width: usize,
+        depth_height: usize,
+    ) -> BasicResult<()> {
+        self.validate_depth_buffer(depth, depth_width, depth_height)?;
+        for (raster, color) in mesh.triangles {
+            self.raster_depth_scalar(raster, depth, depth_height, color);
+        }
+        if let Some(endpoint) = mesh.endpoint {
+            self.move_depth_primitive_cursor(endpoint);
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn map_depth_vertices<const V: usize, const N: usize>(
+        &self,
+        vertices: [[f64; V]; N],
+    ) -> BasicResult<[[f64; V]; N]> {
         if vertices.iter().flatten().any(|value| !value.is_finite()) {
             return Err(BasicError::new(ErrorCode::InvalidArgument));
         }
-        let endpoint = (vertices[2][0], vertices[2][1]);
         let vertices = vertices.map(|mut vertex| {
             if let Some(scale) = self.scale {
                 let (left, bottom, sx, sy) = self.scale_canvas_geometry(scale);
@@ -1845,19 +2227,7 @@ impl Graphics {
         if vertices.iter().flatten().any(|value| !value.is_finite()) {
             return Err(BasicError::new(ErrorCode::InvalidArgument));
         }
-        self.gouraud_triangle_raster::<true>(vertices, depth, depth_height)?;
-        let (cx, cy) = if self.scale.is_some() {
-            self.user_to_canvas(endpoint.0, endpoint.1)
-        } else {
-            let cx = (endpoint.0.round() as i32).saturating_add(self.origin_x);
-            let logical_y = (endpoint.1.round() as i32).saturating_add(self.origin_y);
-            (cx, (self.height as i32 - 1).saturating_sub(logical_y))
-        };
-        self.cursor_x = cx;
-        self.cursor_y = (self.height as i32 - 1).saturating_sub(cy);
-        self.cursor_user_x = endpoint.0;
-        self.cursor_user_y = endpoint.1;
-        Ok(())
+        Ok(vertices)
     }
 
     // Keep the Linux x86-64 Gouraud kernels together in their own executable section.
@@ -1872,21 +2242,42 @@ impl Graphics {
         depth: &mut [f64],
         depth_height: usize,
     ) -> BasicResult<()> {
+        if let Some(raster) = self.prepare_gouraud_raster(vertices)? {
+            self.raster_gouraud::<ACCELERATED>(raster, depth, depth_height);
+        }
+        Ok(())
+    }
+
+    // The single-triangle path can keep preparation and painting in the same
+    // call. Meshes retain prepared rasters until every face has been validated.
+    #[inline(always)]
+    fn prepare_gouraud_raster(
+        &self,
+        vertices: [[f64; 6]; 3],
+    ) -> BasicResult<Option<DepthRaster<4>>> {
+        let attributes = vertices.map(depth_weighted_rgb);
+        self.prepare_depth_raster(vertices, attributes)
+    }
+
+    #[inline]
+    fn prepare_flat_raster(&self, vertices: [[f64; 3]; 3]) -> BasicResult<Option<DepthRaster<1>>> {
+        let mapped = self.map_depth_vertices(vertices)?;
+        self.prepare_depth_raster(mapped, mapped.map(|vertex| [vertex[2]]))
+    }
+
+    #[inline(always)]
+    fn prepare_depth_raster<const V: usize, const ATTRS: usize>(
+        &self,
+        vertices: [[f64; V]; 3],
+        attributes: [[f64; ATTRS]; 3],
+    ) -> BasicResult<Option<DepthRaster<ATTRS>>> {
         let [a, b, c] = vertices;
         let area = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-        let attributes = vertices.map(|vertex| {
-            [
-                vertex[2],
-                vertex[3] * vertex[2],
-                vertex[4] * vertex[2],
-                vertex[5] * vertex[2],
-            ]
-        });
         if !area.is_finite() || attributes.iter().flatten().any(|value| !value.is_finite()) {
             return Err(BasicError::new(ErrorCode::InvalidArgument));
         }
         if vertices.iter().any(|vertex| vertex[2] <= 0.0) || area.abs() < 1e-8 {
-            return Ok(());
+            return Ok(None);
         }
 
         let left = a[0]
@@ -1914,7 +2305,7 @@ impl Graphics {
             .min((self.height - 1) as f64)
             .min((self.height as i32 - 1 - self.w_top) as f64);
         if left > right || bottom > top {
-            return Ok(());
+            return Ok(None);
         }
         let left = left as usize;
         let right = right as usize;
@@ -1934,17 +2325,17 @@ impl Graphics {
         let w1 = ((a[0] - c[0]) * (bottom as f64 + 0.5 - c[1])
             - (a[1] - c[1]) * (left as f64 + 0.5 - c[0]))
             * inverse_area;
-        let mut row_weights = [w0, w1, 1.0 - w0 - w1];
+        let row_weights = [w0, w1, 1.0 - w0 - w1];
         let weighted = |weights: [f64; 3], component: usize| {
             attributes[0][component] * weights[0]
                 + attributes[1][component] * weights[1]
                 + attributes[2][component] * weights[2]
         };
-        let attribute_dx: [f64; 4] =
+        let attribute_dx: [f64; ATTRS] =
             std::array::from_fn(|component| weighted(weight_dx, component));
-        let attribute_dy: [f64; 4] =
+        let attribute_dy: [f64; ATTRS] =
             std::array::from_fn(|component| weighted(weight_dy, component));
-        let mut row_attributes: [f64; 4] =
+        let row_attributes: [f64; ATTRS] =
             std::array::from_fn(|component| weighted(row_weights, component));
         if weight_dx
             .iter()
@@ -1958,26 +2349,74 @@ impl Graphics {
             return Err(BasicError::new(ErrorCode::InvalidArgument));
         }
 
+        Ok(Some(DepthRaster {
+            left,
+            right,
+            bottom,
+            top,
+            weight_dx,
+            weight_dy,
+            row_weights,
+            attribute_dx,
+            attribute_dy,
+            row_attributes,
+        }))
+    }
+
+    #[inline(always)]
+    fn raster_gouraud<const ACCELERATED: bool>(
+        &mut self,
+        raster: DepthRaster<4>,
+        depth: &mut [f64],
+        depth_height: usize,
+    ) {
         #[cfg(target_arch = "x86_64")]
-        if ACCELERATED && gouraud::should_vectorize(right - left + 1, top - bottom + 1) {
+        if ACCELERATED
+            && gouraud::should_vectorize(
+                raster.right - raster.left + 1,
+                raster.top - raster.bottom + 1,
+            )
+        {
             let rows = gouraud::Rows {
-                left,
-                right,
-                bottom,
-                top,
-                weight_dx,
-                weight_dy,
-                weights: row_weights,
-                attribute_dx,
-                attribute_dy,
-                attributes: row_attributes,
+                left: raster.left,
+                right: raster.right,
+                bottom: raster.bottom,
+                top: raster.top,
+                weight_dx: raster.weight_dx,
+                weight_dy: raster.weight_dy,
+                weights: raster.row_weights,
+                attribute_dx: raster.attribute_dx,
+                attribute_dy: raster.attribute_dy,
+                attributes: raster.row_attributes,
             };
             if gouraud::draw(&mut self.buffer, depth, self.width, depth_height, rows) {
                 self.buffer_dirty = true;
             }
-            return Ok(());
+            return;
         }
+        self.raster_depth_scalar(raster, depth, depth_height, 0);
+    }
 
+    #[inline(always)]
+    fn raster_depth_scalar<const ATTRS: usize>(
+        &mut self,
+        raster: DepthRaster<ATTRS>,
+        depth: &mut [f64],
+        depth_height: usize,
+        flat_color: u32,
+    ) {
+        let DepthRaster {
+            left,
+            right,
+            bottom,
+            top,
+            weight_dx,
+            weight_dy,
+            mut row_weights,
+            attribute_dx,
+            attribute_dy,
+            mut row_attributes,
+        } = raster;
         let mut wrote_pixel = false;
         for y in bottom..=top {
             let mut span_left = left as f64;
@@ -2009,37 +2448,37 @@ impl Graphics {
                 let start_x = span_left as usize;
                 let end_x = span_right as usize;
                 let skipped = (start_x - left) as f64;
-                let mut values: [f64; 4] = std::array::from_fn(|component| {
+                let mut values: [f64; ATTRS] = std::array::from_fn(|component| {
                     row_attributes[component] + skipped * attribute_dx[component]
                 });
                 let canvas_row = (self.height - 1 - y) * self.width;
                 for x in start_x..=end_x {
                     let depth_index = x * depth_height + y;
-                    let old_q = depth[depth_index];
-                    let tolerance = 1e-9 * values[0].abs().max(old_q.abs()).max(1e-12);
-                    // Negated <= preserves the BASIC comparison for caller
-                    // buffers initialized with negative infinity or NaN too.
                     if values.iter().all(|value| value.is_finite())
                         && values[0] > 0.0
-                        && !(values[0] <= old_q + tolerance)
+                        && depth_wins(values[0], depth[depth_index])
                     {
-                        let inverse_q = 1.0 / values[0];
-                        let channels = [
-                            values[1] * inverse_q,
-                            values[2] * inverse_q,
-                            values[3] * inverse_q,
-                        ];
-                        if channels.iter().all(|channel| channel.is_finite()) {
-                            // The saturating cast also clamps the rounded value to the byte range.
-                            let [red, green, blue] =
-                                channels.map(|channel| u32::from((channel + 0.5) as u8));
-                            let rgb = (red << 16) | (green << 8) | blue;
+                        let rgb = if ATTRS == 1 {
+                            Some(flat_color)
+                        } else {
+                            let inverse_q = 1.0 / values[0];
+                            let channels = [
+                                values[1] * inverse_q,
+                                values[2] * inverse_q,
+                                values[3] * inverse_q,
+                            ];
+                            channels
+                                .iter()
+                                .all(|channel| channel.is_finite())
+                                .then(|| rounded_rgb(channels))
+                        };
+                        if let Some(rgb) = rgb {
                             depth[depth_index] = values[0];
                             self.buffer[canvas_row + x] = rgb;
                             wrote_pixel = true;
                         }
                     }
-                    for component in 0..4 {
+                    for component in 0..ATTRS {
                         values[component] += attribute_dx[component];
                     }
                 }
@@ -2047,14 +2486,13 @@ impl Graphics {
             for edge in 0..3 {
                 row_weights[edge] += weight_dy[edge];
             }
-            for component in 0..4 {
+            for component in 0..ATTRS {
                 row_attributes[component] += attribute_dy[component];
             }
         }
         if wrote_pixel {
             self.buffer_dirty = true;
         }
-        Ok(())
     }
 
     pub fn circle(
@@ -2651,11 +3089,7 @@ impl Graphics {
     }
 
     pub fn hit(&self) -> i32 {
-        if self.hit {
-            -1
-        } else {
-            0
-        }
+        if self.hit { -1 } else { 0 }
     }
 
     pub fn hitcolor(&self) -> i32 {
@@ -2663,11 +3097,7 @@ impl Graphics {
     }
 
     pub fn hitsprite(&self) -> i32 {
-        if self.hit_sprite {
-            -1
-        } else {
-            0
-        }
+        if self.hit_sprite { -1 } else { 0 }
     }
 
     pub fn hitid(&self) -> i32 {
@@ -4136,6 +4566,26 @@ impl Graphics {
     }
 }
 
+#[inline]
+fn depth_weighted_rgb([_, _, q, r, g, b]: [f64; 6]) -> [f64; 4] {
+    [q, r * q, g * q, b * q]
+}
+
+#[inline]
+fn depth_wins(q: f64, old_q: f64) -> bool {
+    let tolerance = 1e-9 * q.abs().max(old_q.abs()).max(1e-12);
+    // Negated <= preserves the BASIC comparison for caller buffers
+    // initialized with negative infinity or NaN too.
+    !(q <= old_q + tolerance)
+}
+
+#[inline]
+fn rounded_rgb(channels: [f64; 3]) -> u32 {
+    // The saturating cast also clamps the rounded value to the byte range.
+    let [red, green, blue] = channels.map(|channel| u32::from((channel + 0.5) as u8));
+    (red << 16) | (green << 8) | blue
+}
+
 pub fn rgb_number(r: i32, g: i32, b: i32) -> BasicResult<i32> {
     if !(0..=255).contains(&r) || !(0..=255).contains(&g) || !(0..=255).contains(&b) {
         return Err(BasicError::new(ErrorCode::InvalidArgument));
@@ -4591,10 +5041,148 @@ mod rgba_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        automatic_axis_spacing, axis_label_boxes_conflict, format_axis_tick_labels,
-        nice_axis_spacing, resolve_color_number, Graphics, Texture,
+        Graphics, Texture, automatic_axis_spacing, axis_label_boxes_conflict,
+        format_axis_tick_labels, nice_axis_spacing, resolve_color_number,
     };
     use crate::ErrorCode;
+
+    #[test]
+    fn gouraud_line_interpolates_rgb_with_inverse_depth_and_preserves_depth_ties() {
+        let (width, height) = (16, 12);
+        let mut graphics = Graphics::new_canvas(width, height);
+        let mut depth = vec![0.0; width * height];
+        let ink = graphics.current_color;
+        let a = [2.5, 3.8, 1.0, 255.0, 0.0, 0.0];
+        let b = [6.5, 3.8, 3.0, 0.0, 0.0, 255.0];
+        graphics
+            .gouraud_line([a, b], &mut depth, width, height)
+            .unwrap();
+        let row = (height - 1 - 3) * width;
+        assert_eq!(depth[2 * height + 3], 1.0);
+        assert_eq!(depth[4 * height + 3], 2.0);
+        assert_eq!(depth[6 * height + 3], 3.0);
+        assert_eq!(depth.iter().filter(|&&q| q > 0.0).count(), 5);
+        assert_eq!(graphics.buffer[row + 2], 0xff0000);
+        assert_eq!(graphics.buffer[row + 4], 0x4000bf);
+        assert_eq!(graphics.buffer[row + 6], 0x0000ff);
+        assert_eq!(graphics.current_color, ink);
+
+        let before = graphics.buffer.clone();
+        let same_depth = [b, a].map(|[x, y, q, _, _, _]| [x, y, q, 0.0, 255.0, 0.0]);
+        graphics
+            .gouraud_line(same_depth, &mut depth, width, height)
+            .unwrap();
+        assert_eq!(graphics.buffer, before);
+        assert_eq!((graphics.cursor_user_x, graphics.cursor_user_y), (2.5, 3.8));
+    }
+
+    #[test]
+    fn gouraud_line_clips_large_segments_and_draws_the_nearer_endpoint_when_degenerate() {
+        let (width, height) = (16, 12);
+        let mut graphics = Graphics::new_canvas(width, height);
+        let mut depth = vec![0.0; width * height];
+        graphics.set_origin(2, 1, Some((3, 7, 8, 2))).unwrap();
+        graphics
+            .gouraud_line(
+                [
+                    [2.8, -1e200, 1.0, 255.0, 0.0, 0.0],
+                    [2.8, 1e200, 1.0, 0.0, 0.0, 255.0],
+                ],
+                &mut depth,
+                width,
+                height,
+            )
+            .unwrap();
+        for y in 2..=8 {
+            assert_eq!(depth[4 * height + y], 1.0);
+        }
+        assert_eq!(depth.iter().filter(|&&q| q > 0.0).count(), 7);
+
+        graphics.set_scale(Some((0.0, 4.0, 0.0, 6.0, 0))).unwrap();
+        graphics
+            .gouraud_line(
+                [
+                    [4.0, 6.0, 2.0, 255.0, 0.0, 0.0],
+                    [4.0, 6.0, 3.0, 0.0, 255.0, 0.0],
+                ],
+                &mut depth,
+                width,
+                height,
+            )
+            .unwrap();
+        assert_eq!(depth[7 * height + 8], 3.0);
+        assert_eq!(graphics.buffer[(height - 1 - 8) * width + 7], 0x00ff00);
+        assert_eq!((graphics.cursor_user_x, graphics.cursor_user_y), (4.0, 6.0));
+    }
+
+    #[test]
+    fn gouraud_line_invalid_derived_values_preserve_color_depth_and_cursor() {
+        let (width, height) = (16, 12);
+        let mut graphics = Graphics::new_canvas(width, height);
+        let mut depth = vec![0.0; width * height];
+        let before = graphics.buffer.clone();
+        graphics.move_to(1.0, 2.0);
+        for vertices in [
+            [
+                [2.5, 3.0, 1.0, 255.0, 0.0, 0.0],
+                [6.5, 3.0, 2.0, f64::MAX, 0.0, 0.0],
+            ],
+            [
+                [-f64::MAX, 3.0, 1.0, 255.0, 0.0, 0.0],
+                [f64::MAX, 3.0, 1.0, 0.0, 0.0, 255.0],
+            ],
+        ] {
+            let error = graphics
+                .gouraud_line(vertices, &mut depth, width, height)
+                .unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidArgument);
+            assert_eq!(graphics.buffer, before);
+            assert!(depth.iter().all(|&q| q == 0.0));
+            assert_eq!((graphics.cursor_user_x, graphics.cursor_user_y), (1.0, 2.0));
+        }
+    }
+
+    #[test]
+    fn flat_mesh_matches_constant_gouraud_depth_and_clipping() {
+        let (width, height) = (127, 91);
+        let mut flat = Graphics::new_canvas(width, height);
+        flat.set_origin(0, 0, Some((5, 116, 80, 7))).unwrap();
+        let mut gouraud = flat.clone();
+        let mut flat_depth = vec![0.0; width * height];
+        let mut gouraud_depth = flat_depth.clone();
+        let vertices = [
+            [-12.5, 37.25, 0.4],
+            [85.5, -12.0, 1.5],
+            [142.25, 106.5, 0.95],
+        ];
+        let faces = [
+            (vertices, [12.49, 47.5, 255.9]),
+            // The identical depth of the second triangle must keep the first color.
+            (vertices, [255.0, 0.0, 0.0]),
+        ];
+        let prepared = flat
+            .prepare_flat_mesh(faces.into_iter().map(Ok), faces.len())
+            .unwrap();
+        flat.draw_prepared_flat_mesh(prepared, &mut flat_depth, width, height)
+            .unwrap();
+
+        for color in [[12.0, 48.0, 255.0], [255.0, 0.0, 0.0]] {
+            let [r, g, b] = color;
+            gouraud
+                .gouraud_triangle(
+                    vertices.map(|[x, y, q]| [x, y, q, r, g, b]),
+                    &mut gouraud_depth,
+                    width,
+                    height,
+                )
+                .unwrap();
+        }
+        assert!(flat_depth.iter().any(|&q| q > 0.0));
+        assert!(flat.buffer.contains(&0x0c30ff));
+        assert_eq!(flat_depth, gouraud_depth);
+        assert_eq!(flat.buffer, gouraud.buffer);
+        assert_eq!((flat.cursor_user_x, flat.cursor_user_y), (142.25, 106.5));
+    }
 
     fn assert_operation_marks_buffer_dirty(
         mut graphics: Graphics,
@@ -4633,7 +5221,9 @@ mod tests {
                 0.001,
                 false
             ),
-            vec!["-0.0025", "-0.0015", "-0.0005", "0.0005", "0.0015", "0.0025"],
+            vec![
+                "-0.0025", "-0.0015", "-0.0005", "0.0005", "0.0015", "0.0025"
+            ],
             "offset_half_a_step"
         );
         assert_eq!(
@@ -4964,19 +5554,23 @@ mod tests {
                                     )
                                     .unwrap();
                                 assert!(!graphics.x_axis_label_bboxes.is_empty());
-                                assert!(graphics
-                                    .x_axis_label_bboxes
-                                    .iter()
-                                    .all(|b| px < b.0 || px > b.2));
+                                assert!(
+                                    graphics
+                                        .x_axis_label_bboxes
+                                        .iter()
+                                        .all(|b| px < b.0 || px > b.2)
+                                );
                             } else {
                                 graphics
                                     .draw_y_axis(0.01, -0.75, 0.75, false, side, false, 1)
                                     .unwrap();
                                 assert!(!graphics.y_axis_label_bboxes.is_empty());
-                                assert!(graphics
-                                    .y_axis_label_bboxes
-                                    .iter()
-                                    .all(|b| py < b.1 || py > b.3));
+                                assert!(
+                                    graphics
+                                        .y_axis_label_bboxes
+                                        .iter()
+                                        .all(|b| py < b.1 || py > b.3)
+                                );
                             }
                         }
                     }
@@ -4998,10 +5592,12 @@ mod tests {
                 .unwrap();
             let (cross_x, cy) = graphics.user_to_canvas(-0.1, 0.3);
             assert_eq!(graphics.x_axis_label_bboxes.len(), 22);
-            assert!(graphics
-                .x_axis_label_bboxes
-                .iter()
-                .all(|b| cross_x < b.0 || cross_x > b.2));
+            assert!(
+                graphics
+                    .x_axis_label_bboxes
+                    .iter()
+                    .all(|b| cross_x < b.0 || cross_x > b.2)
+            );
             let marks = (0..640)
                 .filter(|&x| graphics.get_canvas_pixel(x, cy - 8) == Some(0xffffff))
                 .count();
@@ -5034,10 +5630,12 @@ mod tests {
             .draw_x_axis(10.0, 100.0, 200.0, true, 0, 0, false, 1)
             .unwrap();
         assert!(!horizontal.x_axis_label_bboxes.is_empty());
-        assert!(horizontal
-            .x_axis_label_bboxes
-            .iter()
-            .all(|b| real_x < b.0 || real_x > b.2));
+        assert!(
+            horizontal
+                .x_axis_label_bboxes
+                .iter()
+                .all(|b| real_x < b.0 || real_x > b.2)
+        );
         let tick_x = horizontal.axis_x_tick_pixel(120.0, 200.0, 100.0, 200.0);
         assert_eq!(
             horizontal.get_canvas_pixel(tick_x, real_y - 8),
@@ -5053,10 +5651,12 @@ mod tests {
             .draw_y_axis(10.0, 100.0, 200.0, true, 0, false, 1)
             .unwrap();
         assert!(!vertical.y_axis_label_bboxes.is_empty());
-        assert!(vertical
-            .y_axis_label_bboxes
-            .iter()
-            .all(|b| real_y < b.1 || real_y > b.3));
+        assert!(
+            vertical
+                .y_axis_label_bboxes
+                .iter()
+                .all(|b| real_y < b.1 || real_y > b.3)
+        );
         let tick_y = vertical.axis_y_tick_pixel(140.0, 130.0, 100.0, 200.0);
         assert_eq!(
             vertical.get_canvas_pixel(real_x + 7, tick_y),
@@ -5184,20 +5784,24 @@ mod tests {
             .draw_x_axis(0.001, 1000.0, 1000.02, false, 0, 2, false, 1)
             .unwrap();
         assert!(automatic.x_axis_label_bboxes.len() >= horizontal_count * 2);
-        assert!(automatic
-            .x_axis_label_bboxes
-            .iter()
-            .all(|&(x0, _, x1, _)| x1 - x0 + 1 == 16));
+        assert!(
+            automatic
+                .x_axis_label_bboxes
+                .iter()
+                .all(|&(x0, _, x1, _)| x1 - x0 + 1 == 16)
+        );
         let mut short = Graphics::new(640);
         short.set_scale(Some((-1.0, 1.0, -1.0, 1.0, 20))).unwrap();
         short
             .draw_x_axis(0.5, -1.0, 1.0, false, 0, 2, false, 1)
             .unwrap();
         assert!(!short.x_axis_label_bboxes.is_empty());
-        assert!(short
-            .x_axis_label_bboxes
-            .iter()
-            .all(|&(_, y0, _, y1)| y1 - y0 + 1 == 16));
+        assert!(
+            short
+                .x_axis_label_bboxes
+                .iter()
+                .all(|&(_, y0, _, y1)| y1 - y0 + 1 == 16)
+        );
     }
 
     #[test]
@@ -5417,7 +6021,7 @@ mod tests {
 
     #[test]
     fn horizontal_glyph_clipping_preserves_the_visible_ink_and_paper() {
-        use crate::fonts::{font_dimensions, glyph_rows, FontKind};
+        use crate::fonts::{FontKind, font_dimensions, glyph_rows};
 
         let mut graphics = Graphics::new_canvas(32, 32);
         graphics.set_origin(0, 0, Some((8, 23, 23, 8))).unwrap();
@@ -5687,9 +6291,11 @@ mod tests {
             .set_origin(0, 0, Some((100, 200, 200, 120)))
             .unwrap();
 
-        assert!(graphics
-            .set_scale(Some((-1.0, 1.0, -1.0, 1.0, 40)))
-            .is_err());
+        assert!(
+            graphics
+                .set_scale(Some((-1.0, 1.0, -1.0, 1.0, 40)))
+                .is_err()
+        );
         graphics
             .set_scale(Some((-1.0, 1.0, -1.0, 1.0, 39)))
             .unwrap();
@@ -5718,9 +6324,11 @@ mod tests {
             graphics.user_to_canvas(1.0, 1.0),
         );
 
-        assert!(graphics
-            .set_origin(99, 88, Some((100, 160, 160, 100)))
-            .is_err());
+        assert!(
+            graphics
+                .set_origin(99, 88, Some((100, 160, 160, 100)))
+                .is_err()
+        );
 
         assert_eq!(
             (
@@ -6049,7 +6657,10 @@ mod tests {
                                 u0, v1, key,
                             )
                             .unwrap();
-                        assert_eq!(actual.buffer, expected.buffer, "transform {transform}, rectangle {x0},{y0},{x1},{y1}, UV {uv:?}, key {key:?}");
+                        assert_eq!(
+                            actual.buffer, expected.buffer,
+                            "transform {transform}, rectangle {x0},{y0},{x1},{y1}, UV {uv:?}, key {key:?}"
+                        );
                         assert_eq!(actual.owner, expected.owner);
                         assert_eq!(
                             (actual.xpos(), actual.ypos()),
@@ -6245,10 +6856,12 @@ mod tests {
         graphics.set_paper(3);
         graphics.set_mode(640).unwrap();
         assert_eq!(graphics.buffer.as_ptr(), buffer_address);
-        assert!(graphics
-            .buffer
-            .iter()
-            .all(|pixel| *pixel == resolve_color_number(3)));
+        assert!(
+            graphics
+                .buffer
+                .iter()
+                .all(|pixel| *pixel == resolve_color_number(3))
+        );
     }
 
     #[test]
@@ -6362,8 +6975,10 @@ mod textured_rect_span_oracle_tests {
         let mut expected = actual.clone();
         actual.textured_rect_canvas::<TRANSPARENT>(texture, points, uv, 0xff00ff);
         reference_textured_rect_canvas::<TRANSPARENT>(&mut expected, texture, points, uv, 0xff00ff);
-        assert_eq!(actual.buffer, expected.buffer,
-            "case {case}, points {points:?}, UV {uv:?}, viewport {viewport:?}, transparent {TRANSPARENT}");
+        assert_eq!(
+            actual.buffer, expected.buffer,
+            "case {case}, points {points:?}, UV {uv:?}, viewport {viewport:?}, transparent {TRANSPARENT}"
+        );
         assert_eq!(actual.owner, expected.owner);
         assert_eq!(actual.buffer_dirty, expected.buffer_dirty);
         assert_eq!(actual.current_color, expected.current_color);

@@ -2,6 +2,7 @@ use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send, MainThreadMarker};
 use objc2_foundation::{NSPoint, NSRect};
 use std::ptr;
+use std::time::Duration;
 
 // NSWindowStyleMaskBorderless and NSNormalWindowLevel.
 const BORDERLESS: usize = 0;
@@ -9,6 +10,7 @@ const NORMAL_LEVEL: isize = 0;
 // This combination lets the system reveal the menu bar and Dock at screen
 // edges. AppKit only applies it while AVL BASIC is the active application.
 const AUTO_HIDE_DOCK_AND_MENU: usize = (1 << 0) | (1 << 2);
+const WINDOW_OCCLUSION_VISIBLE: usize = 1 << 1;
 
 struct WindowedState {
     frame: NSRect,
@@ -28,6 +30,30 @@ fn native_window(window: &minifb::Window) -> Option<&AnyObject> {
     // On macOS minifb's opaque handle is its OSXWindow (an NSWindow).
     // minifb owns it for the duration of this borrow.
     unsafe { window.get_window_handle().cast::<AnyObject>().as_ref() }
+}
+
+pub(in crate::window) fn refresh_interval(window: &minifb::Window) -> Option<Duration> {
+    let window = native_window(window)?;
+    let screen: *mut AnyObject = unsafe { msg_send![window, screen] };
+    let screen = unsafe { screen.as_ref() }?;
+    let fps: isize = unsafe { msg_send![screen, maximumFramesPerSecond] };
+    Duration::from_secs(1)
+        .checked_div(u32::try_from(fps).ok()?)
+        .filter(|interval| !interval.is_zero())
+}
+
+pub(in crate::window) fn can_present(window: &minifb::Window) -> bool {
+    if !window.is_open() {
+        return false;
+    }
+    let Some(window) = native_window(window) else {
+        return false;
+    };
+    unsafe {
+        let minimized: Bool = msg_send![window, isMiniaturized];
+        let occlusion_state: usize = msg_send![window, occlusionState];
+        !minimized.as_bool() && occlusion_state & WINDOW_OCCLUSION_VISIBLE != 0
+    }
 }
 
 pub(in crate::window) fn focus(window: &minifb::Window) {

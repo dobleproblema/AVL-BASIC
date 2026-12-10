@@ -1,7 +1,7 @@
 100 REM A rotating grille cube over a four-corner Gouraud background.
 110 REM SPACE: pause; T: transparent/opaque; C: FPS cap; ESC: exit.
 120 REM No assets: capture a pale grille on magenta, with a complete outer rim.
-130 SCREEN : MODE 640 : RAD : PAPER 0 : CLG : SMALLFONT TRANSPARENT
+130 MODE 640 : SCREEN : RAD : PAPER 0 : CLG : SMALLFONT TRANSPARENT
 140 W=WIDTH : H=HEIGHT : FOC=460 : DIST=4.8 : TW=34 : TH=34
 150 DIM D(W-1,H-1),X0(8),Y0(8),Z0(8),X3(8),Y3(8),Z3(8),PX(8),PY(8),Q(8)
 160 DIM F(6,4),R(4),G(4),B(4)

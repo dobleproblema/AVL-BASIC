@@ -1,4 +1,4 @@
-10 SCREEN : MODE 640 : PAPER 0 : CLG OFFSCREEN
+10 MODE 640 : SCREEN : PAPER 0 : CLG OFFSCREEN
 20 BLOAD "assets/texture.png",a$
 25 SPRITE a$,0,0 : SPRITE a$,480,0 : a$=SCREEN$
 30 BLOAD "assets/anime.png",b$

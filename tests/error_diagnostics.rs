@@ -289,10 +289,22 @@ fn immediate_repl_underlines_the_failed_leaf_of_a_chained_if() {
 
 #[test]
 fn repl_diagnostics_color_the_source_even_without_a_numbered_header() {
-    for (theme, red, keyword) in [
-        ("dark", "\x1b[31m", "\x1b[97mPRINT"),
-        ("light", "\x1b[38;5;160m", "\x1b[30mPRINT"),
-    ] {
+    let light = ("light", "truecolor", "\x1b[38;5;160m", "\x1b[30mPRINT");
+    let themes: &[(_, _, _, _)] = if cfg!(target_os = "macos") {
+        &[
+            ("dark", "", "\x1b[38;5;203m", "\x1b[38;5;255mPRINT"),
+            (
+                "dark",
+                "truecolor",
+                "\x1b[38;2;255;77;77m",
+                "\x1b[38;2;242;242;242mPRINT",
+            ),
+            light,
+        ]
+    } else {
+        &[("dark", "", "\x1b[31m", "\x1b[97mPRINT"), light]
+    };
+    for &(theme, colorterm, red, keyword) in themes {
         for (input, header) in [
             ("A=1 : PRINT 1/0\n", "Division by zero."),
             (
@@ -304,6 +316,8 @@ fn repl_diagnostics_color_the_source_even_without_a_numbered_header() {
                 .env_remove("NO_COLOR")
                 .env("AVL_BASIC_COLOR", "always")
                 .env("AVL_BASIC_THEME", theme)
+                .env("TERM", "xterm-256color")
+                .env("COLORTERM", colorterm)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()

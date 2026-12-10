@@ -1,7 +1,7 @@
 10 ' Widescreen, fullscreen, refresh synchronization and scaled mouse input.
 20 ' MODE selects the canvas; SCREEN FULL only changes its presentation.
 30 ' Bars move by elapsed time, so V and C change presentation, not their speed.
-40 SCREEN : MODE 960 : SCREEN FULL ON : MOUSE ON
+40 MODE 960 : SCREEN : SCREEN FULL ON : MOUSE ON
 50 SyncEnabled=1 : Limited=0 : Started=TIME : SCREEN SYNC ON
 60 WHILE 1
 70   K$=UPPER$(INKEY$)

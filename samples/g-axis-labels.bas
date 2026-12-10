@@ -1,5 +1,5 @@
 10 REM Automatic ticks, adaptive precision and optional automatic orientation
-20 SCREEN : MODE 640 : SMALLFONT : PAPER 0 : INK 5 : CLG
+20 MODE 640 : SCREEN : SMALLFONT : PAPER 0 : INK 5 : CLG
 30 LOCATE 1,0 : GPRINT "1. Dense ticks and crossing - press a key"
 40 SCALE -1,1,-3/4,3/4,20 : CROSSAT -0.1,0.3
 50 XAXIS 0.1,,,,,2 : YAXIS 0.1,,,,2

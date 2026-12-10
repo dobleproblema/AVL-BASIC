@@ -1,5 +1,5 @@
 100 REM Six colored circles orbit in 3D. Press ESC to exit.
-110 MODE 800 : SCREEN : PAPER 27 : SMALLFONT TRANSPARENT : RAD
+110 MODE 800 : SCREEN SYNC ON : PAPER 27 : SMALLFONT TRANSPARENT : RAD
 120 W=WIDTH : H=HEIGHT : Xc=W/2 : Yc=H/2+25
 130 N=6 : DistCam=4.6 : Rorb=2.45 : Vorb=2.8E-2 : Vcam=7E-3 : RB=0.86 : OrbA=0 : CamA=0
 140 DIM PX(N),PY(N),PR(N),O(N)

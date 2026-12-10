@@ -13,7 +13,7 @@
 150 REM I info; Q solver; F free FPS; M resolution; U fullscreen; J window; Alt+Enter switches.
 155 ScreenMode=640 : REM Initial display width: 640, 800 or 1024; M cycles during play.
 157 CatalogFile$="assets/crystal/structures.csv"
-160 SCREEN : MODE ScreenMode : SCREEN FULL OFF : MOUSE OFF : RAD : MAT BASE 0 : PAPER RGB(5,7,17) : CLG
+160 MODE ScreenMode : SCREEN : SCREEN FULL OFF : MOUSE OFF : RAD : MAT BASE 0 : PAPER RGB(5,7,17) : CLG
 170 DIM SX(219),SY(219),DEPTHQ(219),PR(6),PG(6),PB(6),DEMONODE(5),DEMOX(5),DEMOY(5),DEMOZ(5),DEMOCAY(5),DEMOCAP(5),DEMOCAD(5)
 175 DIM RODSX(7),RODSY(7),RODSQ(7)
 180 DIM STARX(89),STARY(89),STARC(89),AX(179),AY(179),AZ(179),AVX(179),AVY(179),AVZ(179),ALIFE(179),ASIZE(179),ACOL(179)

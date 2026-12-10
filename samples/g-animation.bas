@@ -1,6 +1,6 @@
 100 REM A rotating red and blue surface using @ for shading and perspective.
 110 REM SPACE pauses rotation; C toggles the 60 FPS limit; ESC exits.
-120 SCREEN : MODE 640 : DEG : PAPER 0 : CLG
+120 MODE 640 : SCREEN : DEG : PAPER 0 : CLG
 130 W=WIDTH : H=HEIGHT : N=50 : NV=(N+1)*(N+1)
 140 DEF FNZ(X,Y)=(X^2+3*Y^2)*EXP(1-X^2-Y^2)
 150 SCAL=68 : DIST=100 : FOC=SCAL*DIST : AZIMUTH=235 : BETA=45 : CY=H/2-16

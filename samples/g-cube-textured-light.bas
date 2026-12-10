@@ -3,7 +3,7 @@
 120 REM F: near/broad light; V: vertex percentages; SPACE: rotate/pause.
 125 REM M: automatic light; C: FPS cap; ESC: exit. Starts paused.
 130 REM No assets: the copper tile is drawn here and captured with SPRITE$.
-140 SCREEN : MODE 640 : RAD : PAPER RGB(7,10,18) : CLG : MOUSE ON
+140 MODE 640 : SCREEN : RAD : PAPER RGB(7,10,18) : CLG : MOUSE ON
 150 W=WIDTH : H=HEIGHT : FOC=430 : DIST=4.8 : TW=64 : TH=64
 160 DIM D(W-1,H-1)
 170 DIM P1(8),P2(8),P3(8),WX(8),WY(8),WZ(8),PX(8),PY(8),Q(8)

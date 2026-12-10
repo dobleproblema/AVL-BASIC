@@ -1901,6 +1901,26 @@ pub(crate) fn is_pi_constant_name(name: &str) -> bool {
 
 #[inline]
 pub(crate) fn scalar_remainder(left: f64, right: f64) -> f64 {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        let magnitude = left.abs();
+        let divisor = right.abs();
+        if magnitude < divisor {
+            return left;
+        }
+        let quotient = magnitude / divisor;
+        if quotient < (1_u64 << 52) as f64 {
+            // Division can round the quotient up to the next integer.
+            // A fused multiply-add computes the exact residual, even then.
+            let residual = (-quotient.trunc()).mul_add(divisor, magnitude);
+            let remainder = if residual < 0.0 {
+                residual + divisor
+            } else {
+                residual
+            };
+            return remainder.copysign(left);
+        }
+    }
     #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
     {
         const FRACTION_BITS: u32 = f64::MANTISSA_DIGITS - 1;

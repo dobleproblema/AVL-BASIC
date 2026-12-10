@@ -1,5 +1,5 @@
 10 REM Horizontal text benchmark
-20 SCREEN : MODE 640 : N=500000
+20 MODE 640 : SCREEN : N=500000
 30 PRINT "Horizontal text,";N;"draws per case (seconds)"
 40 PRINT "Font";TAB(12);"Paper";TAB(27);"LABEL mixed";TAB(42);"LABEL inside";TAB(57);"GPRINT fixed"
 50 FOR B=-1 TO 0

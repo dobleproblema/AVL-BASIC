@@ -46,6 +46,19 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/fonts/avl-basic-fonts.txt");
     println!("cargo:rerun-if-changed=src/language/catalog.tsv");
 
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+        let target = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_default();
+        let major = target
+            .split('.')
+            .next()
+            .and_then(|component| component.parse::<u32>().ok());
+        assert!(
+            major.is_some_and(|version| version >= 12),
+            "AVL BASIC requires MACOSX_DEPLOYMENT_TARGET of 12.0 or later"
+        );
+    }
+
     generate_language_tables();
     generate_font_tables();
 

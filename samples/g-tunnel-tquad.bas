@@ -3,7 +3,7 @@
 1020 REM Press ESC to exit.
 1030 REM ============================================================
 1040 TEXFILE$="assets/tunnel.png"
-1050 SCREEN : MODE 640
+1050 MODE 640 : SCREEN
 1060 W=WIDTH : H=HEIGHT
 1070 PAPER 0 : CLG
 1080 DEG

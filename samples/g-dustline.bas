@@ -3,8 +3,8 @@
 25 ' 1: 960x540. 2: 1280x720. F: FPS cap. V: VSYNC. U: fullscreen. J: window.
 30 ' World: 10 pixels/metre; oblique orthographic projection, Y compressed to 65%.
 40 ' Physics, banked terrain contacts, mutable pixel mud, timing and audio are BASIC.
-50 SCREEN
-60 CALL setResolution(960) : SCREEN FULL ON : MOUSE OFF
+50 CALL setResolution(960)
+60 SCREEN : SCREEN FULL ON : MOUSE OFF
 70 RAD
 80 MAT BASE 0
 90 PAPER RGB(22,32,31)

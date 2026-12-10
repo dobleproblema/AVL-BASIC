@@ -1632,27 +1632,51 @@ fn console_normalization_completes_file_quotes_and_bas_extension() {
 #[test]
 fn console_highlight_matches_python_keyword_boundaries() {
     let highlighted = console::syntax_highlight("10 IF A AND B THEN CALL worker", true);
-    assert!(highlighted.contains("\x1b[38;5;248mAND\x1b[0m"));
-    assert!(!highlighted.contains("\x1b[1m\x1b[3m\x1b[97mAND\x1b[0m"));
-    assert!(highlighted.contains("\x1b[1m\x1b[3m\x1b[97mWORKER\x1b[0m"));
+    let (keyword, other, number, variable) = if cfg!(target_os = "macos") {
+        if highlighted.contains("\x1b[38;2;") {
+            (
+                "\x1b[1m\x1b[3m\x1b[38;2;242;242;242m",
+                "\x1b[38;2;168;168;168m",
+                "\x1b[38;2;242;166;0m",
+                "\x1b[1m\x1b[38;2;0;187;255m",
+            )
+        } else {
+            (
+                "\x1b[1m\x1b[3m\x1b[38;5;255m",
+                "\x1b[38;5;248m",
+                "\x1b[38;5;214m",
+                "\x1b[1m\x1b[38;5;39m",
+            )
+        }
+    } else {
+        (
+            "\x1b[1m\x1b[3m\x1b[97m",
+            "\x1b[38;5;248m",
+            "\x1b[38;5;214m",
+            "\x1b[1m\x1b[38;5;39m",
+        )
+    };
+    assert!(highlighted.contains(&format!("{other}AND\x1b[0m")));
+    assert!(!highlighted.contains(&format!("{keyword}AND\x1b[0m")));
+    assert!(highlighted.contains(&format!("{keyword}WORKER\x1b[0m")));
 
     let highlighted = console::syntax_highlight("20 X=ABS(Y)+FNfoo(Y) MOD 2", true);
-    assert!(highlighted.contains("\x1b[38;5;248mABS\x1b[0m"));
-    assert!(highlighted.contains("\x1b[38;5;248mFNFOO\x1b[0m"));
-    assert!(highlighted.contains("\x1b[38;5;248mMOD\x1b[0m"));
+    assert!(highlighted.contains(&format!("{other}ABS\x1b[0m")));
+    assert!(highlighted.contains(&format!("{other}FNFOO\x1b[0m")));
+    assert!(highlighted.contains(&format!("{other}MOD\x1b[0m")));
 
     let highlighted = console::syntax_highlight("30 PRINT -5, +.25", true);
-    assert!(highlighted.contains("\x1b[38;5;214m-5\x1b[0m"));
-    assert!(highlighted.contains("\x1b[38;5;214m+0.25\x1b[0m"));
+    assert!(highlighted.contains(&format!("{number}-5\x1b[0m")));
+    assert!(highlighted.contains(&format!("{number}+0.25\x1b[0m")));
 
     let highlighted = console::syntax_highlight("40 CLG OFFSCREEN : PRINT OFFSCREEN", true);
     assert_eq!(
         highlighted
-            .matches("\x1b[1m\x1b[3m\x1b[97mOFFSCREEN\x1b[0m")
+            .matches(&format!("{keyword}OFFSCREEN\x1b[0m"))
             .count(),
         2
     );
-    assert!(!highlighted.contains("\x1b[1m\x1b[38;5;39mOFFSCREEN\x1b[0m"));
+    assert!(!highlighted.contains(&format!("{variable}OFFSCREEN\x1b[0m")));
 
     let mut cases = HashMap::new();
     cases.insert("PERITA".to_string(), "perIta".to_string());

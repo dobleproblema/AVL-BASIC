@@ -45,6 +45,8 @@ void build_submenu(NSMenu* menu, MenuDesc* desc);
     @public DrawParameters* draw_parameters;
     @public void* rust_data;
     @public SharedData* shared_data;
+    @public float pending_scroll_x;
+    @public float pending_scroll_y;
     @public bool should_close;
     @public bool disposing;
     @public bool activate_on_open;

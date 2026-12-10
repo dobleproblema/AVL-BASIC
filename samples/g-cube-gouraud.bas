@@ -1,7 +1,7 @@
 100 REM A rotating cube with smoothly blended colors and hidden surfaces.
 110 REM Z toggles hidden-surface removal; SPACE pauses; ESC exits.
 115 REM C toggles the 60 FPS limit.
-120 SCREEN : MODE 640 : RAD : PAPER RGB(7,10,18) : CLG
+120 MODE 640 : SCREEN : RAD : PAPER RGB(7,10,18) : CLG
 130 W=WIDTH : H=HEIGHT : FOC=450 : DIST=4.8
 140 DIM D(W-1,H-1) 'One inverse-depth value for each screen pixel
 150 DIM P1(8),P2(8),P3(8),PX(8),PY(8),Q(8),F(6,4),R(8),G(8),B(8)

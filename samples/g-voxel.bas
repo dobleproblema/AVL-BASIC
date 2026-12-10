@@ -1,7 +1,7 @@
 110 REM A flight over a procedural landscape at sunset.
 120 REM LEFT/RIGHT turns; W/S changes altitude; SPACE toggles autopilot.
 130 REM F changes view distance; R creates a new world; H toggles HUD; ESC exits.
-170 SCREEN : MODE 640 : RAD : PAPER 0 : CLG
+170 MODE 640 : SCREEN : RAD : PAPER 0 : CLG
 180 N=256 : NN=N*N : SEA=28 : SEED=42 : COLS=160
 190 FAR=600 : FOC=300 : AUTO=1 : HUD=1 : SPEED=65
 200 DIM HM(NN-1),HF(NN-1),CM(NN-1),LM(NN-1),LF(NN-1),FC(524287),YB(639)

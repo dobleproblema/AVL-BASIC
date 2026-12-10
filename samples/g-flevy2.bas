@@ -1,6 +1,6 @@
 100 REM Levy C curve.
 110 DEG
-120 SCREEN : CLG : MODE 640
+120 MODE 640 : SCREEN : CLG
 130 P=12          'Depth
 140 L=4           'Step length (pixels)
 150 S$="F"        'Sequence

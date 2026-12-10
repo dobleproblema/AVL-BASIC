@@ -1,6 +1,6 @@
 10 REM Elementary cellular automata. SPACE switches rules; ESC exits.
 20 IMPORT "lib/automata.bas" AS Automata
-30 SCREEN : MODE 640,360 : MAT BASE 0
+30 MODE 640,360 : SCREEN : MAT BASE 0
 40 DIM Cells(120) : RuleNo=90
 50 PAPER RGB(10,17,30) : CLG OFFSCREEN : SMALLFONT TRANSPARENT
 60 MAT Cells=0 : Cells(60)=1

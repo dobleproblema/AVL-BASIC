@@ -1,7 +1,7 @@
 100 REM One RGBA fairy sprite with an opaque body and translucent wings.
 110 REM The PNG stores the wing opacity and the transparent border.
 120 REM SPACE: pause; C: FPS cap; ESC: exit.
-130 SCREEN : MODE 640 : RAD : PAPER 0 : CLG OFFSCREEN : SMALLFONT TRANSPARENT
+130 MODE 640 : SCREEN : RAD : PAPER 0 : CLG OFFSCREEN : SMALLFONT TRANSPARENT
 140 BLOAD "assets/anime.png",BACKGROUND$
 150 BLOAD "assets/fairy-layers-rgba.png",SHEET$ AS RGBA
 160 REM Trim transparent margins and keep the anchor of the original 320x320 frame.

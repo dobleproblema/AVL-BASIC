@@ -3,7 +3,7 @@
 120 REM Press ESC to exit.
 130 REM ============================================================
 140 TEXFILE$="assets/texture.png"
-150 SCREEN : MODE 640
+150 MODE 640 : SCREEN
 160 W=WIDTH : H=HEIGHT
 170 PAPER 0 : CLG
 180 DEG

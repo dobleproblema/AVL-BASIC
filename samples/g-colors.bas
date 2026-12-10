@@ -1,5 +1,5 @@
 100 REM Color input formats demo
-110 SCREEN : MODE 640 : PAPER RGB$(18,22,28) : CLG : SMALLFONT
+110 MODE 640 : SCREEN : PAPER RGB$(18,22,28) : CLG : SMALLFONT
 120 Q$=CHR$(34)
 130 MOVE 20,460 : LABEL "Supported color formats for INK, PAPER, and drawing commands.",1,-1
 140 MOVE 40,430 : LABEL "PAPER "+Q$+"0,64,96"+Q$+"      [RGB string]",1,"0,64,96"

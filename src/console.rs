@@ -5,7 +5,9 @@ use crate::keyboard::TerminalInputDecoder;
 use crate::language;
 use crate::lexer::split_command_ranges;
 use crossterm::cursor::{Hide, MoveDown, MoveTo, MoveToColumn, MoveUp, Show};
-use crossterm::event::{poll, read, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    poll, read, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind,
+};
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, is_raw_mode_enabled, size, Clear, ClearType,
     EnterAlternateScreen, LeaveAlternateScreen,
@@ -29,6 +31,8 @@ pub(crate) mod profile;
 use array_view::{ArrayView, ArrayViewAction};
 use inspector::InspectorState;
 use navigation::DebugCodeSelection;
+#[cfg(target_os = "macos")]
+use print_color::color_depth_from_environment;
 pub(crate) use print_color::{
     print_color_depth, PrintColorDepth, RESET_PRINT_BACKGROUND, RESET_PRINT_COLOR,
     RESET_PRINT_COLORS,
@@ -125,6 +129,39 @@ const DARK_SYNTAX_PALETTE: SyntaxPalette = SyntaxPalette {
     error: ERROR_STYLE,
 };
 
+// Nearest xterm colors for terminals that cannot display the RGB palette.
+#[cfg(target_os = "macos")]
+const MACOS_DARK_INDEXED_PALETTE: SyntaxPalette = SyntaxPalette {
+    keyword: "\x1b[1m\x1b[3m\x1b[38;5;255m",
+    prompt: "\x1b[38;5;46m",
+    comment: "\x1b[38;5;46m",
+    import_alias: "\x1b[1m\x1b[38;5;116m",
+    string: "\x1b[38;5;213m",
+    hex: "\x1b[38;5;227m",
+    bin: "\x1b[38;5;227m",
+    header: "\x1b[38;5;247m",
+    error: "\x1b[3m\x1b[38;5;203m",
+    ..DARK_SYNTAX_PALETTE
+};
+
+#[cfg(target_os = "macos")]
+const MACOS_DARK_RGB_PALETTE: SyntaxPalette = SyntaxPalette {
+    keyword: "\x1b[1m\x1b[3m\x1b[38;2;242;242;242m",
+    prompt: "\x1b[38;2;0;242;0m",
+    comment: "\x1b[38;2;0;242;0m",
+    line_number: "\x1b[38;2;242;166;0m",
+    variable: "\x1b[1m\x1b[38;2;0;187;255m",
+    label: "\x1b[1m\x1b[38;2;255;221;38m",
+    import_alias: "\x1b[1m\x1b[38;2;126;223;223m",
+    number: "\x1b[38;2;242;166;0m",
+    string: "\x1b[38;2;255;147;255m",
+    hex: "\x1b[38;2;255;255;98m",
+    bin: "\x1b[38;2;255;255;98m",
+    other: "\x1b[38;2;168;168;168m",
+    header: "\x1b[38;2;148;162;172m",
+    error: "\x1b[3m\x1b[38;2;255;77;77m",
+};
+
 const LIGHT_SYNTAX_PALETTE: SyntaxPalette = SyntaxPalette {
     keyword: LIGHT_KEYWORD_STYLE,
     prompt: LIGHT_PROMPT_STYLE,
@@ -177,9 +214,27 @@ fn current_syntax_theme() -> SyntaxTheme {
 
 fn syntax_palette_for(theme: SyntaxTheme) -> SyntaxPalette {
     match theme {
+        #[cfg(target_os = "macos")]
+        SyntaxTheme::Dark => macos_dark_syntax_palette(),
+        #[cfg(not(target_os = "macos"))]
         SyntaxTheme::Dark => DARK_SYNTAX_PALETTE,
         SyntaxTheme::Light => LIGHT_SYNTAX_PALETTE,
     }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_dark_syntax_palette() -> SyntaxPalette {
+    static PALETTE: OnceLock<SyntaxPalette> = OnceLock::new();
+    *PALETTE.get_or_init(|| {
+        let term = std::env::var("TERM").unwrap_or_default();
+        let colorterm = std::env::var("COLORTERM").unwrap_or_default();
+        if color_depth_from_environment(&term, &colorterm, false) == Some(PrintColorDepth::TrueColor)
+        {
+            MACOS_DARK_RGB_PALETTE
+        } else {
+            MACOS_DARK_INDEXED_PALETTE
+        }
+    })
 }
 
 fn syntax_theme_from_env_value(value: Option<&str>) -> SyntaxTheme {
@@ -1000,6 +1055,14 @@ where
                     }
                     _ => {}
                 }
+            }
+            Event::Mouse(event) if EDITOR_MOUSE_CAPTURE => {
+                match event.kind {
+                    MouseEventKind::ScrollUp => editor.move_up(),
+                    MouseEventKind::ScrollDown => editor.move_down(),
+                    _ => continue,
+                }
+                status = editor.default_status();
             }
             Event::Resize(_, _) => {}
             _ => {}
@@ -2325,23 +2388,31 @@ impl Drop for DebugTerminalPauseGuard {
     }
 }
 
+const EDITOR_MOUSE_CAPTURE: bool = cfg!(target_os = "macos");
+
 struct FullscreenEditorGuard;
 
 impl FullscreenEditorGuard {
     fn enter() -> io::Result<Self> {
         enable_raw_mode()?;
-        let mut stdout = io::stdout();
-        if let Err(err) = execute!(stdout, EnterAlternateScreen) {
-            let _ = disable_raw_mode();
-            return Err(err);
+        let guard = Self;
+        let mut stdout = io::stdout().lock();
+        execute!(stdout, EnterAlternateScreen)?;
+        if EDITOR_MOUSE_CAPTURE {
+            // Normal mouse tracking includes the wheel. SGR extends the coordinate range.
+            stdout.write_all(b"\x1b[?1000h\x1b[?1006h")?;
+            stdout.flush()?;
         }
-        Ok(Self)
+        Ok(guard)
     }
 }
 
 impl Drop for FullscreenEditorGuard {
     fn drop(&mut self) {
-        let mut stdout = io::stdout();
+        let mut stdout = io::stdout().lock();
+        if EDITOR_MOUSE_CAPTURE {
+            let _ = stdout.write_all(b"\x1b[?1006l\x1b[?1000l");
+        }
         let _ = execute!(stdout, Show, LeaveAlternateScreen);
         let _ = disable_raw_mode();
     }
@@ -5494,7 +5565,7 @@ fn normalize_main_code_inner(code: &str, editing: bool) -> String {
                     i += 1;
                 }
             } else if (is_known_word(&upper)
-                || code_spans.rgba.contains(&start)
+                || code_spans.keywords.contains(&start)
                 || code_spans.mat_calls.contains(&start)
                 || is_contextual_subcommand(&upper, &chars, start)
                 || is_contextual_import_keyword(&upper, &chars, start, i))
@@ -6122,7 +6193,7 @@ fn highlight_main(
                 }
                 after_def = false;
             } else if language::is_keyword(&upper)
-                || code_spans.rgba.contains(&start)
+                || code_spans.keywords.contains(&start)
                 || is_contextual_subcommand(&upper, &chars, start)
                 || is_contextual_import_keyword(&upper, &chars, start, i)
             {
@@ -6318,7 +6389,7 @@ fn is_label_declaration(source: &str) -> bool {
 #[derive(Default)]
 struct ContextualCodeSpans {
     labels: Vec<(usize, usize)>,
-    rgba: Vec<usize>,
+    keywords: Vec<usize>,
     mat_calls: Vec<usize>,
     metacommands: Vec<usize>,
     help_topics: Vec<usize>,
@@ -6328,7 +6399,7 @@ pub(crate) fn contextual_keyword_byte_offsets(source: &str) -> Vec<usize> {
     let chars: Vec<char> = source.chars().collect();
     let spans = contextual_code_spans(&chars);
     let mut starts: Vec<_> = spans
-        .rgba
+        .keywords
         .iter()
         .chain(&spans.mat_calls)
         .chain(&spans.metacommands)
@@ -6519,7 +6590,30 @@ fn contextual_code_spans(chars: &[char]) -> ContextualCodeSpans {
                     .next()
                     .is_some_and(|word| word.eq_ignore_ascii_case("BLOAD"))
             {
-                spans.rgba.push(positions[source[..end - suffix.len()].chars().count()]);
+                spans
+                    .keywords
+                    .push(positions[source[..end - suffix.len()].chars().count()]);
+            }
+        }
+        if let Some((prefix, suffix)) = trimmed.rsplit_once(char::is_whitespace) {
+            if suffix.eq_ignore_ascii_case("SCENE")
+                && prefix
+                    .split_once(char::is_whitespace)
+                    .is_some_and(|(keyword, args)| {
+                        // A name after a comma is an argument, as in mesh_arguments.
+                        let args = args.trim();
+                        !args.is_empty()
+                            && !args.ends_with(',')
+                            && matches!(
+                                keyword.to_ascii_uppercase().as_str(),
+                                "FMESH" | "GMESH" | "TMESH"
+                            )
+                    })
+            {
+                let offset = start + command.trim_end().len() - suffix.len();
+                spans
+                    .keywords
+                    .push(positions[source[..offset].chars().count()]);
             }
         }
         let ranges = if shorthand && crate::labels::label_identifier(trimmed) {
@@ -6707,7 +6801,7 @@ fn apply_identifier_case_for_display(source: &str, cases: &HashMap<String, Strin
                 out.push_str(&word);
             } else if is_contextual_subcommand(&word, &chars, start)
                 || is_contextual_import_keyword(&word, &chars, start, i)
-                || code_spans.rgba.contains(&start)
+                || code_spans.keywords.contains(&start)
                 || code_spans.mat_calls.contains(&start)
                 || code_spans.metacommands.contains(&start)
                 || code_spans.help_topics.contains(&start)
@@ -7647,9 +7741,10 @@ mod tests {
             assert_eq!(cursor, buffer.len());
             assert_eq!(normalize_code(&text), source);
             let name = source.split('=').next().unwrap();
+            let variable = current_syntax_palette().variable;
             assert!(
                 syntax_highlight_raw_with_cases(&text, true, None)
-                    .contains(&format!("{VARIABLE_STYLE}{name}{RESET}")),
+                    .contains(&format!("{variable}{name}{RESET}")),
                 "{source}"
             );
         }
@@ -7662,14 +7757,16 @@ mod tests {
         type_prompt_text(&mut buffer, &mut cursor, "val");
         let text: String = buffer.iter().collect();
         assert_eq!(text, "val");
+        let other = current_syntax_palette().other;
         assert!(syntax_highlight_raw_with_cases(&text, true, None)
-            .contains(&format!("{OTHER_STYLE}VAL{RESET}")));
+            .contains(&format!("{other}VAL{RESET}")));
         type_prompt_text(&mut buffer, &mut cursor, "or=7");
         assert_eq!(buffer.iter().collect::<String>(), "valor=7");
     }
 
     #[test]
     fn prompt_deleting_and_joining_words_does_not_freeze_keyword_case() {
+        let other = current_syntax_palette().other;
         for source in ["valor=7", "VALor=7"] {
             let mut buffer = Vec::new();
             let mut cursor = 0;
@@ -7680,7 +7777,7 @@ mod tests {
             }
             assert_eq!(buffer.iter().collect::<String>(), "or=7");
             assert!(syntax_highlight_raw_with_cases("or=7", true, None)
-                .contains(&format!("{OTHER_STYLE}OR{RESET}")));
+                .contains(&format!("{other}OR{RESET}")));
             type_prompt_text(&mut buffer, &mut cursor, "prueba");
             assert_eq!(buffer.iter().collect::<String>(), "pruebaor=7");
         }
@@ -7990,13 +8087,14 @@ mod tests {
         assert_eq!(normalize_code("help right$"), "HELP RIGHT$");
         assert_eq!(normalize_code("help '"), "HELP '");
         assert_eq!(normalize_code("  help   right$  "), "  HELP   RIGHT$");
-        assert_eq!(
-            syntax_highlight("help right$", true),
-            format!("{KEYWORD_STYLE}HELP{RESET}{OTHER_STYLE} {RESET}{OTHER_STYLE}RIGHT${RESET}")
-        );
+        let SyntaxPalette {
+            keyword, other, ..
+        } = current_syntax_palette();
+        let expected = format!("{keyword}HELP{RESET}{other} {RESET}{other}RIGHT${RESET}");
+        assert_eq!(syntax_highlight("help right$", true), expected);
         assert_eq!(
             syntax_highlight_raw_with_cases("help right$", true, None),
-            format!("{KEYWORD_STYLE}HELP{RESET}{OTHER_STYLE} {RESET}{OTHER_STYLE}RIGHT${RESET}")
+            expected
         );
 
         for cursor in 0..="help right$".chars().count() {
@@ -8018,7 +8116,7 @@ mod tests {
         ] {
             let highlighted = syntax_highlight(source, true);
             assert!(
-                !highlighted.contains(&format!("{KEYWORD_STYLE}HELP{RESET}")),
+                !highlighted.contains(&format!("{keyword}HELP{RESET}")),
                 "unexpected HELP highlighting for {source}: {highlighted:?}"
             );
         }
@@ -8263,6 +8361,65 @@ mod tests {
     }
 
     #[test]
+    fn scene_is_a_keyword_only_as_a_mesh_modifier() {
+        let conditional = r#"10 if name$="π" then tmesh t$,d,v,f, Scene scene else gmesh d,v, Scene"#;
+        assert_eq!(
+            normalize_code(conditional),
+            r#"10 IF name$="π" THEN TMESH t$,d,v,f, Scene SCENE ELSE GMESH d,v, Scene"#
+        );
+        assert_eq!(
+            contextual_keyword_byte_offsets(conditional),
+            [conditional.find("scene").unwrap()]
+        );
+        assert!(!language::is_reserved_base_name("SCENE"));
+        let cases = HashMap::from([("SCENE".to_string(), "Scene".to_string())]);
+        for theme in [SyntaxTheme::Dark, SyntaxTheme::Light] {
+            let palette = syntax_palette_for(theme);
+            let keyword = format!("{}SCENE{RESET}", palette.keyword);
+            let variable = format!("{}Scene{RESET}", palette.variable);
+            for source in [
+                "fmesh d,v,f,c scene",
+                "10 gmesh d,v,f scene",
+                "10 DATA scene:fmesh d,v,f,c scene 'scene",
+                conditional,
+            ] {
+                for rendered in [
+                    highlight_ansi_line(source, palette),
+                    syntax_highlight_with_theme_for_test(source, theme),
+                ] {
+                    assert_eq!(rendered.matches(&keyword).count(), 1, "{source}: {rendered:?}");
+                }
+            }
+            let with_cases =
+                highlight_ansi_line(&apply_identifier_case_for_display(conditional, &cases), palette);
+            assert_eq!(with_cases.matches(&keyword).count(), 1);
+            assert_eq!(with_cases.matches(&variable).count(), 2);
+
+            for source in [
+                "10 Scene=1:PRINT Scene",
+                "10 FMESH d,v,f, Scene",
+                "10 GMESH d,v, Scene",
+                "10 TMESH t$,d,v,f,uv, Scene",
+                "10 TMESH t$,d,v,f, Scene",
+                "10 MESHPOSE 0,0,0,0,0, Scene",
+            ] {
+                let rendered = highlight_ansi_line(source, palette);
+                assert!(rendered.contains(&variable), "{source}: {rendered:?}");
+                assert!(!rendered.contains(&keyword), "{source}: {rendered:?}");
+            }
+            for source in [
+                r#"PRINT "GMESH d,v,f scene""#,
+                "10 REM GMESH d,v,f scene",
+                "10 DATA GMESH d,v,f scene",
+                "10 PRINT 1 'GMESH d,v,f scene",
+                "10 Scene:",
+            ] {
+                assert!(!highlight_ansi_line(source, palette).contains(&keyword));
+            }
+        }
+    }
+
+    #[test]
     fn screen_subcommands_are_contextual_keywords_in_both_syntax_themes() {
         for name in ["full", "sync"] {
             let keyword = name.to_ascii_uppercase();
@@ -8353,16 +8510,17 @@ mod tests {
                 assert!(rendered.contains(&format!("{}{display}${RESET}", palette.variable)));
             }
             let editing = format!("10 screen {name} off");
+            let palette = current_syntax_palette();
             for cursor in 0..=editing.chars().count() {
                 assert_eq!(normalize_code_for_editing(&editing, cursor), editing);
                 let rendered =
                     syntax_highlight_editing_with_cases(&editing, cursor, true, Some(&cases));
-                assert!(rendered.contains(&format!("{KEYWORD_STYLE}{keyword}{RESET}")));
-                assert!(!rendered.contains(&format!("{VARIABLE_STYLE}{display}{RESET}")));
+                assert!(rendered.contains(&format!("{}{keyword}{RESET}", palette.keyword)));
+                assert!(!rendered.contains(&format!("{}{display}{RESET}", palette.variable)));
             }
             let raw =
                 syntax_highlight_raw_with_cases(&format!("screen {name} off"), true, Some(&cases));
-            assert!(raw.contains(&format!("{KEYWORD_STYLE}{keyword}{RESET}")));
+            assert!(raw.contains(&format!("{}{keyword}{RESET}", palette.keyword)));
         }
     }
 
@@ -8373,14 +8531,17 @@ mod tests {
         type_prompt_text(&mut buffer, &mut cursor, "screen sYnC");
         let source = buffer.iter().collect::<String>();
         assert_eq!(source, "screen sYnC");
+        let SyntaxPalette {
+            keyword, variable, ..
+        } = current_syntax_palette();
         assert!(syntax_highlight_raw_with_cases(&source, true, None)
-            .contains(&format!("{KEYWORD_STYLE}SYNC{RESET}")));
+            .contains(&format!("{keyword}SYNC{RESET}")));
         type_prompt_text(&mut buffer, &mut cursor, "$");
         let source = buffer.iter().collect::<String>();
         assert_eq!(source, "screen sYnC$");
         assert_eq!(cursor, source.chars().count());
         assert!(syntax_highlight_raw_with_cases(&source, true, None)
-            .contains(&format!("{VARIABLE_STYLE}sYnC${RESET}")));
+            .contains(&format!("{variable}sYnC${RESET}")));
         for cursor in 0..=source.chars().count() {
             assert_eq!(normalize_code_for_editing(&source, cursor), source);
         }
@@ -8643,6 +8804,45 @@ mod tests {
         assert_eq!(syntax_theme_from_env_value(None), SyntaxTheme::Dark);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_dark_syntax_highlights_literal_prefixes_and_tokens() {
+        let line = "10 PRINT Variable, 255, &HAB22, &X1010, \"texto\" ' comentario";
+        for (palette, tokens) in [
+            (
+                MACOS_DARK_RGB_PALETTE,
+                [
+                    "\x1b[38;2;242;166;0m10",
+                    "\x1b[1m\x1b[3m\x1b[38;2;242;242;242mPRINT",
+                    "\x1b[1m\x1b[38;2;0;187;255mVariable",
+                    "\x1b[38;2;242;166;0m255",
+                    "\x1b[38;2;148;162;172m&H\x1b[38;2;255;255;98mAB22",
+                    "\x1b[38;2;148;162;172m&X\x1b[38;2;255;255;98m1010",
+                    "\x1b[38;2;255;147;255m\"texto\"",
+                    "\x1b[38;2;0;242;0m comentario",
+                ],
+            ),
+            (
+                MACOS_DARK_INDEXED_PALETTE,
+                [
+                    "\x1b[38;5;214m10",
+                    "\x1b[1m\x1b[3m\x1b[38;5;255mPRINT",
+                    "\x1b[1m\x1b[38;5;39mVariable",
+                    "\x1b[38;5;214m255",
+                    "\x1b[38;5;247m&H\x1b[38;5;227mAB22",
+                    "\x1b[38;5;247m&X\x1b[38;5;227m1010",
+                    "\x1b[38;5;213m\"texto\"",
+                    "\x1b[38;5;46m comentario",
+                ],
+            ),
+        ] {
+            let rendered = highlight_normalized_code(normalize_code(line), true, None, palette);
+            for token in tokens {
+                assert!(rendered.contains(token), "{token:?}: {rendered:?}");
+            }
+        }
+    }
+
     #[test]
     fn light_syntax_theme_uses_dark_visible_styles() {
         let highlighted =
@@ -8652,12 +8852,12 @@ mod tests {
         assert!(highlighted.contains(&format!("{LIGHT_OTHER_STYLE}ABS{RESET}")));
         assert!(highlighted.contains(&format!("{LIGHT_VARIABLE_STYLE}X{RESET}")));
         assert!(highlighted.contains(&format!("{LIGHT_HEADER_STYLE}&H{LIGHT_HEX_STYLE}FF{RESET}")));
-        assert!(!highlighted.contains(&format!("{KEYWORD_STYLE}PRINT{RESET}")));
+        let dark_keyword = syntax_palette_for(SyntaxTheme::Dark).keyword;
+        assert!(!highlighted.contains(&format!("{dark_keyword}PRINT{RESET}")));
         assert_eq!(
             syntax_palette_for(SyntaxTheme::Light).error,
             LIGHT_ERROR_STYLE
         );
-        assert_eq!(syntax_palette_for(SyntaxTheme::Dark).error, ERROR_STYLE);
     }
 
     #[test]

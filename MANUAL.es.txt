@@ -22,7 +22,7 @@ Licencia: MIT. Ver `COPYING`.
 6.  - Entorno gráfico
 6.1 - Ventana y coordenadas
 6.2 - Trazado básico
-6.3 - Figuras y GTRIANGLE
+6.3 - Figuras y profundidad
 6.4 - Colores
 6.5 - Ejes automáticos
 6.6 - Capturas de pantalla y archivos gráficos
@@ -50,7 +50,7 @@ Licencia: MIT. Ver `COPYING`.
 Requisitos
 - Paquete precompilado para Windows: Windows x64. No necesita toolchain Rust ni runtime externo.
 - Paquete precompilado Linux: x86-64, glibc 2.39 o posterior y `libasound.so.2`; los gráficos necesitan X11 o XWayland. Consulta los requisitos del ejecutable en `README-FIRST.txt` dentro del paquete.
-- Paquete precompilado para macOS: Apple Silicon (ARM64). El ejecutable tiene como destino macOS 11.0 o posterior. Se ha probado en un MacBook Neo con macOS 27.
+- Paquete precompilado para macOS: Apple Silicon (ARM64). El ejecutable requiere macOS 12.0 (Monterey) o posterior.
 - Compilación desde el código fuente: toolchain Rust estable y un entorno gráfico nativo para la ventana gráfica.
 - El sonido utiliza la salida de audio del sistema operativo. Los decodificadores de archivos están incluidos en el ejecutable; no hace falta un reproductor externo ni un paquete de códecs. Linux utiliza las bibliotecas de audio del sistema (habituales en un escritorio, incluida `libasound.so.2`). Para compilar en Linux también hacen falta los paquetes de desarrollo correspondientes. Si no hay dispositivo de salida, los programas pueden continuar con la temporización de audio en silencio; ver apartados 7.1 y 7.2.
 
@@ -867,7 +867,13 @@ Notas rápidas
   si el programa va más rápido que el objetivo. `fps` debe ser un número
   positivo. Ejemplo: usa `FRAME 60` en bucles de animación para limitar el
   dibujado a unos 60 FPS. `FRAME` sin argumentos elimina ese límite.
-- `SCREEN SYNC ON` sincroniza la presentación de las llamadas explícitas a `FRAME` con el refresco de pantalla, tanto en ventana como a pantalla completa; `SCREEN SYNC OFF` desactiva la petición y es el valor predeterminado. `ON` u `OFF` es obligatorio. La sincronización reduce el tearing y la irregularidad de presentación, pero puede añadir retardo entre la entrada y su imagen en pantalla. En Windows, GDI se sincroniza con el compositor del escritorio. En Linux utiliza X11 Present. En macOS, Metal sincroniza la presentación mediante `CAMetalLayer`. Al activarla con una ventana nativa se produce un error si falta el soporte necesario. Con las ventanas nativas desactivadas para ejecución sin pantalla, se acepta el ajuste sin esperar a un monitor físico. Si falla la presentación sincronizada, se notifica el error y se desactiva la sincronización; un `SCREEN SYNC ON` posterior permite solicitarla de nuevo.
+- Con `SCREEN SYNC OFF`, varias llamadas rápidas a `FRAME` sin argumentos
+  pueden compartir una presentación en Windows (DXGI), macOS (Metal) y
+  Linux (X11 o XWayland). Se muestra la última imagen del grupo. El intervalo
+  se calcula a partir del refresco nominal en Windows y Linux, y del refresco
+  máximo en macOS. Si se desconoce el intervalo, cada llamada presenta por
+  separado. El programa sigue ejecutándose mientras queda una imagen pendiente.
+- `SCREEN SYNC ON` sincroniza la presentación de las llamadas explícitas a `FRAME` con el refresco de pantalla, tanto en ventana como a pantalla completa; `SCREEN SYNC OFF` desactiva la petición y es el valor predeterminado. `ON` u `OFF` es obligatorio. La sincronización reduce el tearing y la irregularidad de presentación, pero puede añadir retardo entre la entrada y su imagen en pantalla. En Windows, DXGI sincroniza la cadena de intercambio de la ventana. Si DXGI no está disponible o falla, GDI se sincroniza con el compositor del escritorio. En Linux utiliza X11 Present. En macOS, Metal sincroniza la presentación mediante `CAMetalLayer`. Al activarla con una ventana nativa se produce un error si falta el soporte necesario. Con las ventanas nativas desactivadas para ejecución sin pantalla, se acepta el ajuste sin esperar a un monitor físico. Si falla la presentación sincronizada, se notifica el error y se desactiva la sincronización; un `SCREEN SYNC ON` posterior permite solicitarla de nuevo.
 - La sincronización y el límite FPS son independientes: tanto `FRAME` sin argumentos como `FRAME fps` respetan `SCREEN SYNC ON`. Sin límite, la sincronización puede seguir esperando al refresco; con `FRAME 60` se aplican ambas restricciones. Ninguna garantiza 60 FPS: si el dibujo no llega a un refresco, la imagen anterior permanece visible durante otro refresco y el movimiento puede ser menos regular. Un límite adicional inferior a la frecuencia del monitor también puede dejar imágenes repetidas. `SCREEN SYNC` no sincroniza `CLG`, el dibujo inmediato, las actualizaciones de inspección del depurador ni la actualización final al terminar el programa.
 
 Elección entre límite FPS y sincronización
@@ -884,7 +890,7 @@ Los siguientes ejemplos dibujan la misma barra durante tres segundos. Su posici�
 
 Ejemplo: animación limitada a unos 60 FPS, sin solicitar sincronización. Útil para limitar trabajo o cuando falta soporte nativo de SYNC; no evita por sí mismo el tearing.
 ```basic
-10 SCREEN : MODE 640,360 : SCREEN SYNC OFF
+10 MODE 640,360 : SCREEN : SCREEN SYNC OFF
 20 Started=TIME
 30 WHILE TIME-Started<3
 40   CLG OFFSCREEN : X=INT((TIME-Started)*120) MOD (WIDTH-24)
@@ -897,7 +903,7 @@ Ejemplo: animación limitada a unos 60 FPS, sin solicitar sincronización. Útil
 
 Ejemplo: presentación sincronizada sin límite FPS adicional. Es el punto de partida recomendado para juegos y scroll suave.
 ```basic
-10 SCREEN : MODE 640,360 : SCREEN SYNC ON
+10 MODE 640,360 : SCREEN : SCREEN SYNC ON
 20 Started=TIME
 30 WHILE TIME-Started<3
 40   CLG OFFSCREEN : X=INT((TIME-Started)*120) MOD (WIDTH-24)
@@ -910,7 +916,7 @@ Ejemplo: presentación sincronizada sin límite FPS adicional. Es el punto de pa
 
 Ejemplo: sincronización con un máximo de 30 FPS para una animación sencilla donde interesa reducir el trabajo. Puedes usar `FRAME 60` si prefieres ese máximo; un límite menor sacrifica fluidez frente a un refresco más rápido.
 ```basic
-10 SCREEN : MODE 640,360 : SCREEN SYNC ON
+10 MODE 640,360 : SCREEN : SCREEN SYNC ON
 20 Started=TIME
 30 WHILE TIME-Started<3
 40   CLG OFFSCREEN : X=INT((TIME-Started)*120) MOD (WIDTH-24)
@@ -923,7 +929,7 @@ Ejemplo: sincronización con un máximo de 30 FPS para una animación sencilla d
 
 Ejemplo: presentación sin sincronización ni límite FPS solicitado. Útil para medir esa configuración o comparar cambios de dibujo; puede producir tearing y consumir más recursos.
 ```basic
-10 SCREEN : MODE 640,360 : SCREEN SYNC OFF
+10 MODE 640,360 : SCREEN : SCREEN SYNC OFF
 20 Started=TIME
 30 WHILE TIME-Started<3
 40   CLG OFFSCREEN : X=INT((TIME-Started)*120) MOD (WIDTH-24)
@@ -997,8 +1003,21 @@ Notas rápidas (trazado)
 + FRECTANGLE x0,y0,x1,y1[,c] [ALPHA a]        Rectángulo relleno.
 + TRIANGLE x0,y0,x1,y1,x2,y2[,c]    Triángulo (contorno).
 + FTRIANGLE x0,y0,x1,y1,x2,y2[,c] [ALPHA a]   Triángulo relleno.
++ FTRIANGLE D,x0,y0,q0,x1,y1,q1,x2,y2,q2[,c]
+                                      Triángulo de color uniforme con profundidad.
 + GTRIANGLE D,x0,y0,q0,r0,g0,b0,x1,y1,q1,r1,g1,b1,x2,y2,q2,r2,g2,b2
                                       Triángulo Gouraud con buffer de profundidad.
++ GLINE D,x0,y0,q0,r0,g0,b0,x1,y1,q1,r1,g1,b1
+                                      Línea Gouraud con buffer de profundidad.
++ FMESH D,V,F,C [SCENE]                     Malla indexada con un color por cara.
++ GMESH D,V,F [SCENE]                       Malla Gouraud indexada.
++ TMESH gscr$,D,V,F,UV[,TINTE]                Malla texturada indexada ya proyectada.
++ TMESH gscr$,D,V,F,UV SCENE                 Malla texturada indexada en coordenadas del modelo.
++ MESHPOSE tx,ty,tz,rx,ry,rz[,escala]        Posición, giro y escala uniforme del modelo activo.
++ MESHCAMERA ojox,ojoy,ojoz,objx,objy,objz,focal[,cercano]
+                                      Posición, objetivo, focal y plano cercano de la cámara.
++ MESHLIGHT lx,ly,lz,ambiente,potencia,atenuacion[,compresion]
+                                      Luz puntual y parámetros de brillo.
 + TRECTANGLE gscr$,x0,y0,x1,y1[,t] [ALPHA a]
                                       Rectángulo relleno texturado (un tile completo).
 + TRECTANGLE gscr$,x0,y0,x1,y1,u0,v0,u1,v1[,t] [ALPHA a]
@@ -1036,13 +1055,13 @@ Notas rápidas (figuras)
 
 Opacidad 2D con ALPHA
 
-`FRECTANGLE`, `FTRIANGLE`, `FCIRCLE`, `FCIRCLER`, `TRECTANGLE` y las formas afines de `TTRIANGLE/TQUAD` admiten una cláusula final opcional `ALPHA a`. `SPRITE` y `SPRITE MOVE` utilizan la misma cláusula (6.7). Se aplica solo a esa llamada de dibujo; no cambia un ajuste gráfico global. `ALPHA` es una palabra reservada, como `TO` y `STEP`; utiliza otro nombre de variable, por ejemplo `OPACITY`.
+`FRECTANGLE`, la forma 2D de `FTRIANGLE`, `FCIRCLE`, `FCIRCLER`, `TRECTANGLE` y las formas afines de `TTRIANGLE/TQUAD` admiten una cláusula final opcional `ALPHA a`. `SPRITE` y `SPRITE MOVE` utilizan la misma cláusula (6.7). Se aplica solo a esa llamada de dibujo; no cambia un ajuste gráfico global. `ALPHA` es una palabra reservada, como `TO` y `STEP`; utiliza otro nombre de variable, por ejemplo `OPACITY`.
 
 - `a` es una expresión numérica evaluada una vez y debe ser finita, entre 0 y 1 inclusive. Omitir la cláusula equivale a 1 (opaco); 0 deja intactos los colores de destino. Una opacidad incorrecta produce un error antes de dibujar.
 - Cada canal RGB se redondea a partir de `a*origen+(1-a)*destino`. El color transparente de una textura crea huecos. En los sprites RGBA, el `a` efectivo es el alfa del píxel dividido entre 255 y multiplicado por la opacidad de la orden (véase 6.7).
 - Dibuja primero el fondo y después los objetos y paneles en el orden de superposición 2D deseado. Reconstruye o restaura la escena en cada fotograma al desvanecer o mover un objeto translúcido: mezclar repetidamente sobre el fotograma anterior acumula color.
 - Las primitivas rellenas mezclan cada píxel cubierto una sola vez, incluida la diagonal compartida de un `TQUAD` afín. Conservan sus reglas de recorte, coordenadas y cursor gráfico. La opacidad no cambia `INK`.
-- La cláusula se limita a las órdenes 2D enumeradas. Las formas de `TTRIANGLE/TQUAD` con buffer de profundidad y `GTRIANGLE` no admiten `ALPHA`, ni siquiera `ALPHA 1`; conservan su comportamiento de profundidad y color transparente. Tampoco la admiten contornos, `PLOT`, `DRAW`, `FILL`, texto ni `CLG`.
+- La cláusula se limita a las órdenes 2D enumeradas. Las formas de `FTRIANGLE` y `TTRIANGLE/TQUAD` con buffer de profundidad, `GTRIANGLE` y `GLINE` no admiten `ALPHA`, ni siquiera `ALPHA 1`. Tampoco la admiten contornos, `PLOT`, `DRAW`, `FILL`, texto ni `CLG`.
 
 ```basic
 10 SCREEN : MODE 640 : PAPER 4 : CLG
@@ -1079,6 +1098,29 @@ Ejemplo (el segundo triángulo tiene mayor `q` y cubre al primero donde se solap
 80 SCREEN CLOSE : END
 ```
 
+FTRIANGLE con color uniforme y profundidad
+
+`FTRIANGLE D,x0,y0,q0,x1,y1,q1,x2,y2,q2[,c]` dibuja un triángulo opaco de un solo color. Usa los vértices ya proyectados y comparte `D` con las otras primitivas y mallas con profundidad. El color opcional `c` usa el mismo formato que en 2D y toma el `INK` activo si se omite. Las coordenadas, el recorte al viewport, la prueba de profundidad y el cursor siguen las reglas de `GTRIANGLE`.
+
+GLINE con color Gouraud y profundidad
+
+`GLINE` recibe el array de profundidad `D` seguido de dos extremos proyectados con seis valores numéricos cada uno (`x,y,q,r,g,b`). Dibuja una línea opaca de un píxel físico de ancho. Interpola la profundidad inversa `q` a lo largo del segmento y el RGB con corrección de perspectiva. Si comparten `D`, la línea y los triángulos y mallas con profundidad pueden ocultarse entre sí.
+
+- Las dimensiones de `D`, la definición de `q` y la comparación de profundidad siguen las reglas de `GTRIANGLE` anteriores. Si algún extremo tiene `q<=0`, se omite el segmento. Haz el recorte contra el plano cercano antes de proyectar cuando sea necesario.
+- Las coordenadas respetan `ORIGIN` y `SCALE`, y el área de dibujo activa recorta las escrituras de color y profundidad. `GLINE` ignora `MASK` y `PENWIDTH`.
+- Se conserva `INK`. Una llamada válida deja el cursor en el segundo extremo proporcionado `(x1,y1)`, en coordenadas de usuario, incluso si el segmento queda oculto, fuera del área de dibujo o se omite. La orden valida el array y que los argumentos sean finitos antes de dibujar o mover el cursor.
+
+En este ejemplo el segmento pasa por detrás de la mitad izquierda del triángulo y por delante de la mitad derecha.
+
+```basic
+10 SCREEN : MODE 640
+20 DIM D(WIDTH-1,HEIGHT-1)
+30 PAPER 0 : CLG : MAT D=0
+40 FTRIANGLE D,140,100,.5,500,100,.5,320,380,.5,RGB(35,90,160)
+50 GLINE D,70,200,.25,255,90,65,570,200,.75,255,235,140
+60 FRAME : PAUSE 2 : SCREEN CLOSE : END
+```
+
 TTRIANGLE/TQUAD: texturas en perspectiva, profundidad e iluminación por vértices
 
 Sin el color transparente final opcional, las formas afines reciben 13 argumentos para `TTRIANGLE` y 17 para `TQUAD`. Añade un array numérico sin índices `D` tras la cadena de textura y proporciona `x,y,q,u,v` por vértice para activar el mapeado con corrección de perspectiva y la prueba de profundidad: 17 argumentos para `TTRIANGLE` o 22 para `TQUAD`. Añade tres multiplicadores de color en cada vértice (`x,y,q,u,v,r,g,b`) para modular la textura: 26 o 34 argumentos, respectivamente. Todos los vértices deben incluir RGB, o ninguno. El `t` final opcional añade un argumento a cualquiera de estas formas; nunca sustituye un multiplicador de vértice.
@@ -1090,7 +1132,7 @@ Sin el color transparente final opcional, las formas afines reciben 13 argumento
 - Si algún vértice tiene `q<=0`, se omite la primitiva completa, incluidas ambas mitades del cuadrilátero. El recorte contra el plano cercano sigue siendo responsabilidad del programa. Se dibujan ambos órdenes de vértices; se ignoran `MASK` y `PENWIDTH` y se conserva `INK`.
 - Todos los argumentos, la textura y el tipo y dimensiones de pantalla completa del array se validan antes de escribir color/profundidad o cambiar el cursor. Incluso el cuarto vértice del cuadrilátero se valida antes de dibujar sus mitades. Los argumentos numéricos no finitos producen un error. Una llamada válida deja el cursor gráfico en el último vértice proporcionado, aunque no se dibuje ningún píxel.
 
-`samples/g-cube-tquad.bas` lee sus ocho vértices y las conexiones de sus seis caras de `DATA`, siguiendo los otros ejemplos del cubo. Muestra la corrección de perspectiva y la prueba de profundidad nativas con un `TQUAD` por cara del cubo, usando `q=1/Z3` tras la proyección y borrando el buffer de profundidad en cada fotograma.
+`samples/g-cube-tquad.bas` lee sus ocho vértices y las conexiones de sus seis caras de `DATA`. Usa `q=1/Z3` tras la proyección y borra el buffer de profundidad en cada fotograma. Pulsa T para alternar entre `TMESH` y seis llamadas a `TQUAD`, y C para alternar el límite de 60 FPS.
 
 `samples/g-tunnel-tquad.bas` usa dos anillos límite y 48 paredes `TQUAD` con corrección de perspectiva nativa, con profundidad inversa proporcional al radio proyectado de cada anillo. Así elimina las subdivisiones a lo largo de la profundidad del túnel; los segmentos angulares siguen siendo necesarios para representar su forma cilíndrica. Su mapeado cilíndrico sustituye al anterior mapeado UV radial logarítmico.
 
@@ -1099,6 +1141,55 @@ Sin el color transparente final opcional, las formas afines reciben 13 argumento
 `samples/g-texture-transparent.bas` crea una sola reja con fondo magenta mediante `SPRITE$` para una comparación 2D compacta sobre un damero. Cuatro columnas muestran `TRECTANGLE` con UV automáticas, `TRECTANGLE` con UV explícitas que repiten la textura, `TTRIANGLE` y `TQUAD`. Dos filas comparan llamadas opacas con llamadas que añaden el color final `6` (magenta), dejando ver el fondo por los huecos de la reja. ESC sale. Para texturas en perspectiva y profundidad compartida, continúa con `samples/g-cube-transparent.bas`.
 
 `samples/g-dungeon.bas` y `samples/g-dungeon-cpc.bas` usan una textura sin iluminar para el suelo y otra para el techo. Una malla de baldosas fijas en el mundo utiliza la luz de las antorchas precalculada en sus vértices, de modo que las zonas cálidas permanecen en su sitio al caminar o girar. Solo un parpadeo suave ligado al tiempo modifica su brillo. `TQUAD` resuelve la perspectiva y la interpolación RGB; las baldosas que cruzan el plano cercano recortan sus triángulos originales por separado, conservando el mismo campo de luz. Q ajusta la resolución de las paredes mientras la malla de iluminación permanece fija. Las paredes y la ocultación de objetos conservan su trazado de rayos existente.
+
+Mallas indexadas con profundidad compartida
+
+`FMESH`, `GMESH` y `TMESH` dibujan mallas indexadas en el orden de sus caras. Para `nv` vértices, `nf` caras y `nc` esquinas por cara, declara `DIM D(WIDTH-1,HEIGHT-1),F(nf-1,nc-1)`. Cada fila de `F` guarda índices enteros del array de vértices `V` en el orden de las esquinas. Todas las caras de una llamada tienen tres esquinas o todas tienen cuatro. Usa cuadriláteros convexos y planos, con las esquinas en orden de contorno. La diagonal de la esquina 0 a la 2 divide cada cuadrilátero en dos triángulos. Pasa los arrays por nombre. Las tres órdenes leen los arrays completos con índices desde cero, independientemente de `MAT BASE`.
+
+- `FMESH D,V,F,C` toma `x,y,q` proyectados en `V(nv-1,2)` y un color `r,g,b` por cara en `C(nf-1,2)`. Usa canales entre 0 y 255. `FMESH D,V,F,C SCENE` toma las coordenadas locales `x,y,z` de las primeras tres columnas de un array de 3, 6 o 9 columnas. Calcula la iluminación una vez en la posición media de las esquinas de cada cara. El orden de las esquinas determina la normal con la regla de la mano derecha. Usa orden antihorario visto desde fuera para orientar la normal hacia el exterior. Las dos mitades de un cuadrilátero comparten un color.
+- `GMESH D,V,F` toma `x,y,q,r,g,b` proyectados en `V(nv-1,5)` e interpola RGB con corrección de perspectiva. `GMESH D,V,F SCENE` toma `x,y,z,nx,ny,nz,r,g,b` locales en `V(nv-1,8)`. Proporciona una normal unitaria y color RGB base entre 0 y 255 por vértice. La luz activa modula el color base en cada vértice.
+- `TMESH gscr$,D,V,F,UV[,TINTE]` toma `x,y,q` proyectados en `V(nv-1,2)`. `UV(nf-1,nc-1,1)` guarda las coordenadas de texel por esquina de cara, de modo que las caras vecinas pueden usar distintas UV en una posición compartida. `TINTE(nf-1,nc-1,2)` permite especificar un multiplicador RGB por esquina. `TMESH gscr$,D,V,F,UV SCENE` toma `x,y,z` locales. Con tres columnas calcula la iluminación de la cara en su centro usando su normal geométrica, como `FMESH`. Seis columnas proporcionan una normal unitaria por vértice para iluminarlo por separado. Con nueve columnas, las tres últimas proporcionan los multiplicadores RGB. Con tres o seis columnas el multiplicador base es blanco. Ambas formas usan una textura RGB opaca e interpolan UV y RGB con corrección de perspectiva.
+
+Las formas proyectadas de `FMESH` y `GMESH` omiten cada triángulo que tenga `q<=0` en una esquina. La forma proyectada de `TMESH` omite toda la cara en ese caso. Las formas en coordenadas del modelo transforman la malla, recortan los triángulos contra el plano cercano de la cámara y proyectan el resultado. Los nuevos vértices del corte reciben el RGB o las UV interpolados cuando corresponda. Todas las formas usan el área de dibujo activa, validan la malla antes de escribir píxeles y pueden compartir `D` con los triángulos y cuadriláteros con profundidad. Borra con `CLG OFFSCREEN : MAT D=0` una vez por fotograma, dibuja la escena y preséntala con `FRAME`.
+
+Escena activa
+
+`SCENE` al final de una orden de malla usa la pose, la cámara y la luz activas. Configura las tres antes de dibujar. Si falta alguna, el error indica la orden que hay que ejecutar. La escena persiste tras `CLG`, `FRAME` y `MODE`. Un nuevo `RUN` o `CLEAR` la reinicia.
+
+Las tres órdenes de configuración reciben expresiones numéricas separadas por comas. Cada llamada correcta reemplaza su configuración activa tras evaluar y validar los argumentos. Si se omite el último argumento, se usa su valor predeterminado en cada llamada.
+
+- `MESHPOSE tx,ty,tz,rx,ry,rz[,escala]` aplica una escala uniforme positiva, las rotaciones alrededor de X, Y y Z en ese orden con la regla de la mano derecha, y la traslación final. Los ángulos se interpretan con `RAD` o `DEG` al dibujar. La escala predeterminada es 1.
+- `MESHCAMERA ojox,ojoy,ojoz,objx,objy,objz,focal[,cercano]` indica dónde está la cámara y a dónde mira. La posición y el objetivo deben ser distintos. La focal en píxeles y la distancia al plano cercano deben ser positivas. La distancia cercana predeterminada es .1. La imagen se centra en `WIDTH/2,HEIGHT/2`. El eje +Y marca la vertical y se usa +Z si la cámara apunta exactamente a lo largo de Y.
+- `MESHLIGHT lx,ly,lz,ambiente,potencia,atenuacion[,compresion]` especifica una luz puntual en coordenadas del mundo. La luz ambiente, la potencia y la atenuación deben ser no negativas. El brillo difuso depende del ángulo y la distancia a la luz, y multiplica el color base o el tinte de la textura. La compresión predeterminada es 0, que la desactiva. Un valor entre 0 y 1 suaviza el brillo cuando supera ese umbral. Un valor de 1 limita el brillo a 1. Usa `MESHLIGHT 0,0,0,1,0,0` para aplicar solo luz ambiente con brillo completo.
+
+Este ejemplo carga un triángulo desde `DATA` y lo dibuja tres veces con la misma cámara y luz.
+
+```basic
+10 SCREEN : MODE 640 : RAD : MAT BASE 0
+20 DIM D(WIDTH-1,HEIGHT-1),V(2,8),F(0,2),C(0,2),UV(0,2,1)
+30 MAT READ V,F,C : FOR I=0 TO 2 : READ UV(0,I,0),UV(0,I,1) : NEXT I
+40 INK RGB(225,186,100) : FRECTANGLE 0,0,15,15
+50 INK RGB(86,125,179) : FRECTANGLE 1,1,7,7 : FRECTANGLE 8,8,14,14
+60 TEX$=SPRITE$(0,0,15,15)
+70 RX=0 : RY=.15 : RZ=0
+75 EYEZ=4 : FOC=380 : NEARZ=.1
+80 MESHCAMERA 0,0,EYEZ,0,0,0,FOC,NEARZ
+85 LX=-1 : LY=2 : LZ=3 : AMBIENT=.25 : POWER=1.4 : FALLOFF=.2 : HILITE=.85
+90 MESHLIGHT LX,LY,LZ,AMBIENT,POWER,FALLOFF,HILITE
+100 PAPER RGB(7,10,18) : CLG OFFSCREEN : MAT D=0
+110 MESHPOSE -2,0,0,RX,RY,RZ : FMESH D,V,F,C SCENE
+120 MESHPOSE 0,0,0,RX,RY,RZ : GMESH D,V,F SCENE
+130 MESHPOSE 2,0,0,RX,RY,RZ : TMESH TEX$,D,V,F,UV SCENE
+140 FRAME : PAUSE 2 : SCREEN CLOSE : END
+150 DATA -.75,-.65,0,0,0,1,255,170,135
+160 DATA .75,-.65,0,0,0,1,145,240,165
+170 DATA 0,.75,0,0,0,1,160,195,255
+180 DATA 0,1,2
+190 DATA 235,180,120
+200 DATA 0,0,15,0,8,15
+```
+
+`samples/g-cube-mesh.bas` carga un cubo una sola vez y permite alternar entre las tres órdenes con 1, 2 y 3. Mueve la luz con el ratón y pausa el giro con ESPACIO. Una línea `GLINE` y un triángulo plano `FTRIANGLE` atraviesan el cubo usando el mismo array de profundidad en los tres modos. Ambos aparecen al inicio. L alterna la línea y T el triángulo. Para una malla curva generada matemáticamente, `samples/g-knot-light.bas` dibuja el nudo con `GMESH D,V,F SCENE`. La versión histórica, `samples/historical/g-knot-light-original.bas`, proyecta los vértices en BASIC y permite pulsar T para comparar `GMESH` con el bucle de `GTRIANGLE`. En ambas versiones, C alterna el límite de 60 FPS.
 
 6.4 Colores
 
@@ -1948,6 +2039,7 @@ Cada extremo puede ser un número o etiqueta raíz, por ejemplo `LIST Inicio-Fin
 Notas sobre EDIT
 - `EDIT` sin número permite recorrer y modificar el programa completo. F12 aplica los cambios en memoria y sale; Esc los descarta. Para guardar en disco hay que usar `SAVE`.
 - En el editor a pantalla completa, las flechas, Inicio/Fin y RePag/AvPag navegan por el texto; Ctrl+Inicio/Ctrl+Fin saltan al principio/final del programa. Shift+flechas selecciona texto; F3 deshace, F4 rehace, F5 copia, F6 pega, F7/F8 busca/reemplaza y F9 renumera el buffer visible.
+- En macOS, la rueda o el desplazamiento con dos dedos mueve el cursor como las flechas. Terminal debe permitir los informes del ratón.
 - `EDIT n` permite modificar tanto el código como el número de línea. Enter aplica los cambios. Si dejas solo el número sin código, la línea se borra. Esc cancela y deja la línea como estaba.
 - `EDIT` a pantalla completa requiere soporte de terminal interactivo; en entornos sin este soporte no está disponible.
 - Al aplicar `EDIT n`, el intérprete normaliza la línea y propaga los cambios de estilo de las variables a todo el programa. El editor a pantalla completa mantiene las formas existentes y normaliza sus referencias al aplicar F12.

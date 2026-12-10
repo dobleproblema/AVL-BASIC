@@ -469,7 +469,7 @@ fn native_program_presentation_preserves_mode_and_reveals_console_on_exit() {
     assert!(interpreter.requested_graphics_fullscreen());
     assert_native_state(&mut interpreter, true);
 
-    interpreter.prepare_console_io();
+    interpreter.prepare_console_io().unwrap();
     assert_native_state(&mut interpreter, false);
     assert!(interpreter.requested_graphics_fullscreen());
     interpreter.pump_graphics_window_now().unwrap();
@@ -478,13 +478,13 @@ fn native_program_presentation_preserves_mode_and_reveals_console_on_exit() {
     interpreter.graphics_window_used_this_run = true;
     interpreter.read_inkey();
     assert_native_state(&mut interpreter, true);
-    interpreter.prepare_console_io();
+    interpreter.prepare_console_io().unwrap();
     interpreter.key_down(32);
     assert_native_state(&mut interpreter, true);
-    interpreter.prepare_console_io();
+    interpreter.prepare_console_io().unwrap();
     interpreter.pause_user_input_ready().unwrap();
     assert_native_state(&mut interpreter, true);
-    interpreter.prepare_console_io();
+    interpreter.prepare_console_io().unwrap();
     interpreter
         .execute_frame(
             "",

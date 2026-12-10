@@ -18,6 +18,8 @@ use std::fmt;
 #[cfg(target_os = "linux")]
 use std::io::Cursor;
 use std::rc::Rc;
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+use std::time::{Duration, Instant};
 
 mod fullscreen;
 use fullscreen::FullscreenController;
@@ -31,10 +33,16 @@ mod console_monitor_linux;
 mod console_monitor_windows;
 #[cfg(windows)]
 mod cursor_windows;
+#[cfg(windows)]
+mod dxgi;
 #[cfg(target_os = "linux")]
 mod input_repeat_linux;
 #[cfg(target_os = "linux")]
 mod linux_present;
+#[cfg(windows)]
+mod monitor_refresh;
+#[cfg(target_os = "linux")]
+mod monitor_refresh_linux;
 #[cfg(windows)]
 mod sync_windows;
 
@@ -259,6 +267,46 @@ impl InputCallback for GraphicsInputCallback {
     }
 }
 
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[derive(Default)]
+struct FrameCoalescer {
+    interval: Option<Duration>,
+    next_monitor_check: Option<Instant>,
+    last_submit: Option<Instant>,
+    pending: bool,
+    pixels: Vec<u32>,
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+impl FrameCoalescer {
+    fn within_interval(&self, now: Instant) -> bool {
+        self.last_submit
+            .zip(self.interval)
+            .is_some_and(|(last, interval)| now.saturating_duration_since(last) < interval)
+    }
+
+    fn update_interval(&mut self, now: Instant, read_interval: impl FnOnce() -> Option<Duration>) {
+        if self.next_monitor_check.is_none_or(|next| now >= next) {
+            self.interval = read_interval();
+            self.next_monitor_check = Some(now + Duration::from_secs(1));
+        }
+    }
+
+    fn defer(&mut self, graphics: &Graphics) {
+        if graphics.buffer_dirty() || !self.pending {
+            // The live canvas can change before the event pump next presents.
+            let pixels = graphics.buffer();
+            if self.pixels.len() == pixels.len() {
+                self.pixels.copy_from_slice(pixels);
+            } else {
+                self.pixels.clear();
+                self.pixels.extend_from_slice(pixels);
+            }
+        }
+        self.pending = true;
+    }
+}
+
 pub struct GraphicsWindow {
     // Cursor callback removal/restoration must happen while the HWND is alive.
     #[cfg(windows)]
@@ -273,7 +321,12 @@ pub struct GraphicsWindow {
     // Restore the wire converters before minifb closes their X11 display.
     #[cfg(target_os = "linux")]
     input_repeat_filter: Option<input_repeat_linux::InputRepeatFilter>,
+    #[cfg(windows)]
+    dxgi: Option<dxgi::Presenter>,
     window: Window,
+    // minifb can retain this buffer if it has to paint a deferred frame with GDI.
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    coalescer: FrameCoalescer,
     width: usize,
     height: usize,
     mouse: MouseSnapshot,
@@ -364,7 +417,11 @@ impl GraphicsWindow {
             pointer_confinement: confinement_linux::State::default(),
             #[cfg(target_os = "linux")]
             input_repeat_filter: input_repeat_linux::InputRepeatFilter::new(&window),
+            #[cfg(windows)]
+            dxgi: dxgi::Presenter::new(&window, (graphics.width, graphics.height)).ok(),
             window,
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            coalescer: FrameCoalescer::default(),
             width: graphics.width,
             height: graphics.height,
             mouse: MouseSnapshot::default(),
@@ -460,6 +517,11 @@ impl GraphicsWindow {
         if !self.window.is_active() {
             return false;
         }
+        // A pending frame already holds the pixels to use on repaint.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if self.coalescer.pending {
+            return false;
+        }
         self.presentation_dirty || self.physical_size() != self.last_physical_size
     }
 
@@ -501,20 +563,44 @@ impl GraphicsWindow {
         }
     }
 
-    fn blit(&mut self, graphics: &Graphics, _synchronized: bool) -> BasicResult<()> {
+    fn blit(&mut self, graphics: &Graphics, synchronized: bool) -> BasicResult<()> {
+        #[cfg(windows)]
+        if self.present_dxgi(graphics, false, ())? {
+            return Ok(());
+        }
         #[cfg(windows)]
         Self::validate_windows_frame(graphics)?;
-        #[cfg(target_os = "macos")]
-        let result = self.window.update_with_buffer_display_sync(
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let now = Instant::now();
+        Self::blit_with_minifb(
+            &mut self.window,
             graphics.buffer(),
             graphics.width,
             graphics.height,
-            _synchronized,
-        );
+            synchronized,
+        )?;
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        {
+            self.coalescer.last_submit = (!synchronized).then_some(now);
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.linux_blit_pending = true;
+        }
+        Ok(())
+    }
+
+    fn blit_with_minifb(
+        window: &mut Window,
+        pixels: &[u32],
+        width: usize,
+        height: usize,
+        _synchronized: bool,
+    ) -> BasicResult<()> {
+        #[cfg(target_os = "macos")]
+        let result = window.update_with_buffer_display_sync(pixels, width, height, _synchronized);
         #[cfg(not(target_os = "macos"))]
-        let result =
-            self.window
-                .update_with_buffer(graphics.buffer(), graphics.width, graphics.height);
+        let result = window.update_with_buffer(pixels, width, height);
         result.map_err(|err| BasicError::new(ErrorCode::Unsupported).with_detail(err.to_string()))
     }
 
@@ -531,8 +617,154 @@ impl GraphicsWindow {
         Ok(())
     }
 
-    pub fn present(&mut self, graphics: &Graphics) -> BasicResult<MouseSnapshot> {
+    #[cfg(windows)]
+    fn present_dxgi(
+        &mut self,
+        graphics: &Graphics,
+        sync: bool,
+        wait: impl crate::interpreter::profile::FrameWait,
+    ) -> BasicResult<bool> {
+        let frame = dxgi::Frame::new(graphics)?;
+        let Some(presenter) = &mut self.dxgi else {
+            return Ok(false);
+        };
+        let size = self.window.get_size();
+        let started_at = Instant::now();
+        if presenter.present(frame, size, sync, wait).is_err() {
+            // Remove the flip surface before repainting the original window through GDI.
+            self.dxgi = None;
+            self.presentation_dirty = true;
+            return Ok(false);
+        }
+        if size.0 != 0 && size.1 != 0 {
+            self.coalescer.last_submit = Some(started_at);
+        }
+        self.window.update();
+        Ok(true)
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) fn present_bare_frame(&mut self, graphics: &Graphics) -> BasicResult<MouseSnapshot> {
+        #[cfg(windows)]
+        if self.dxgi.is_none() {
+            return self.present(graphics);
+        }
+        let now = Instant::now();
+        #[cfg(windows)]
+        self.coalescer.update_interval(now, || {
+            monitor_refresh::interval(self.window.get_window_handle())
+        });
+        #[cfg(target_os = "macos")]
+        self.coalescer
+            .update_interval(now, || fullscreen::refresh_interval(&self.window));
+        #[cfg(target_os = "linux")]
+        self.coalescer
+            .update_interval(now, || monitor_refresh_linux::interval(&self.window));
+        if self.window.is_open()
+            && !self.presentation_needs_refresh()
+            && (graphics.buffer_dirty() || self.coalescer.pending)
+            && self.coalescer.within_interval(now)
+        {
+            self.coalescer.defer(graphics);
+            return Ok(self.pump_events());
+        }
         self.present_frame(graphics, false)
+    }
+
+    #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+    pub(crate) fn present_bare_frame(&mut self, graphics: &Graphics) -> BasicResult<MouseSnapshot> {
+        self.present(graphics)
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) fn has_pending_frame(&self) -> bool {
+        self.coalescer.pending
+    }
+
+    #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+    pub(crate) fn present_pending_frame(&mut self, force: bool) -> BasicResult<bool> {
+        if !self.coalescer.pending || !self.window.is_open() {
+            return Ok(false);
+        }
+        let now = Instant::now();
+        if !force && self.coalescer.within_interval(now) {
+            return Ok(false);
+        }
+        let size = self.window.get_size();
+        if size.0 == 0 || size.1 == 0 {
+            return Ok(false);
+        }
+        #[cfg(target_os = "macos")]
+        if !fullscreen::can_present(&self.window) {
+            return Ok(false);
+        }
+
+        self.blit_pending_frame(size, now)?;
+        #[cfg(windows)]
+        {
+            self.coalescer.pending = false;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // AppKit can process a minimize event inside the Metal update.
+            self.coalescer.pending = !fullscreen::can_present(&self.window);
+        }
+        self.presentation_dirty = self.window.get_size() != size;
+        #[cfg(target_os = "linux")]
+        {
+            // ConfigureNotify can replace the XImage during minifb's update.
+            self.coalescer.pending = self.presentation_dirty;
+        }
+        self.last_physical_size = size;
+        Ok(true)
+    }
+
+    #[cfg(windows)]
+    fn blit_pending_frame(&mut self, size: (usize, usize), now: Instant) -> BasicResult<()> {
+        let pixels = &self.coalescer.pixels;
+        let frame = dxgi::Frame::from_pixels(pixels, (self.width, self.height))?;
+        if self
+            .dxgi
+            .as_mut()
+            .is_some_and(|presenter| presenter.present(frame, size, false, ()).is_ok())
+        {
+            self.coalescer.last_submit = Some(now);
+        } else {
+            self.dxgi = None;
+            self.window
+                .update_with_buffer(pixels, self.width, self.height)
+                .map_err(|err| {
+                    BasicError::new(ErrorCode::Unsupported).with_detail(err.to_string())
+                })?;
+        }
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn blit_pending_frame(&mut self, _size: (usize, usize), now: Instant) -> BasicResult<()> {
+        Self::blit_with_minifb(
+            &mut self.window,
+            &self.coalescer.pixels,
+            self.width,
+            self.height,
+            false,
+        )?;
+        self.coalescer.last_submit = Some(now);
+        #[cfg(target_os = "linux")]
+        {
+            self.linux_blit_pending = true;
+        }
+        self.capture_wheel();
+        Ok(())
+    }
+
+    pub fn present(&mut self, graphics: &Graphics) -> BasicResult<MouseSnapshot> {
+        let result = self.present_frame(graphics, false);
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        {
+            self.coalescer.last_submit = None;
+        }
+        result
     }
 
     fn present_frame(
@@ -545,13 +777,25 @@ impl GraphicsWindow {
         }
         let physical_size = self.window.get_size();
         self.presentation_dirty |= physical_size != self.last_physical_size;
-        if synchronized || graphics.buffer_dirty() || self.presentation_dirty {
+        #[cfg(target_os = "macos")]
+        if !synchronized
+            && (graphics.buffer_dirty() || self.coalescer.pending)
+            && !fullscreen::can_present(&self.window)
+        {
+            self.coalescer.defer(graphics);
+            return Ok(self.pump_events());
+        }
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        let pending = std::mem::take(&mut self.coalescer.pending);
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+        let pending = false;
+        if synchronized || graphics.buffer_dirty() || self.presentation_dirty || pending {
             self.blit(graphics, synchronized)?;
-            self.capture_wheel();
-            #[cfg(target_os = "linux")]
-            {
-                self.linux_blit_pending = true;
+            #[cfg(target_os = "macos")]
+            if !synchronized && !fullscreen::can_present(&self.window) {
+                self.coalescer.defer(graphics);
             }
+            self.capture_wheel();
             // X11 processes ConfigureNotify after blitting. A resize during
             // that update replaces its image, so the next pump must repaint.
             self.presentation_dirty = self.window.get_size() != physical_size;
@@ -617,6 +861,8 @@ impl GraphicsWindow {
                 return Err(BasicError::new(ErrorCode::Unsupported).with_detail(message));
             }
         }
+        self.coalescer.pending = false;
+        self.coalescer.last_submit = None;
         self.poll_native_events();
         self.presentation_dirty = self.window.get_size() != physical_size;
         self.last_physical_size = physical_size;
@@ -626,6 +872,9 @@ impl GraphicsWindow {
 
     #[cfg(windows)]
     pub(crate) fn prepare_sync(&mut self) -> BasicResult<()> {
+        if self.dxgi.is_some() {
+            return Ok(());
+        }
         sync_windows::prepare()
             .map_err(|message| BasicError::new(ErrorCode::Unsupported).with_detail(message))
     }
@@ -641,6 +890,16 @@ impl GraphicsWindow {
     ) -> BasicResult<MouseSnapshot> {
         if !self.window.is_open() {
             return Ok(self.mouse.clone());
+        }
+        let physical_size = self.window.get_size();
+        if self.present_dxgi(graphics, true, wait)? {
+            self.coalescer.pending = false;
+            self.coalescer.last_submit = None;
+            self.capture_wheel();
+            self.presentation_dirty = self.window.get_size() != physical_size;
+            self.last_physical_size = physical_size;
+            self.update_keyboard();
+            return Ok(self.update_mouse());
         }
         let mouse = self.present(graphics)?;
         sync_windows::wait(&self.window, wait)
@@ -693,6 +952,17 @@ impl GraphicsWindow {
         self.update_mouse()
     }
 
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(crate) fn pump_events_or_present_pending(&mut self) -> BasicResult<MouseSnapshot> {
+        // The minifb blit already pumps events and collects wheel input.
+        if self.present_pending_frame(false)? {
+            self.update_keyboard();
+            Ok(self.update_mouse())
+        } else {
+            Ok(self.pump_events())
+        }
+    }
+
     pub(crate) fn take_wheel_events(&mut self) -> Vec<MouseWheelEvent> {
         std::mem::take(&mut self.wheel_events)
     }
@@ -710,16 +980,18 @@ impl GraphicsWindow {
 
     pub fn pump_lifecycle(&mut self, graphics: &Graphics) -> BasicResult<bool> {
         if self.window.is_open() {
-            self.window.update();
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            let submitted = self.present_pending_frame(false)?;
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            let submitted = false;
+            if !submitted {
+                self.window.update();
+            }
             self.update_fullscreen_shortcut();
             self.update_pointer_confinement();
             if self.presentation_needs_refresh() {
                 let physical_size = self.window.get_size();
                 self.blit(graphics, false)?;
-                #[cfg(target_os = "linux")]
-                {
-                    self.linux_blit_pending = true;
-                }
                 self.presentation_dirty = self.window.get_size() != physical_size;
                 self.last_physical_size = physical_size;
             }

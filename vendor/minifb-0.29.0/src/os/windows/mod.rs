@@ -615,7 +615,8 @@ impl Window {
                 hInstance: hinstance,
                 hIcon: std::ptr::null_mut(),
                 hCursor: winuser::LoadCursorW(std::ptr::null_mut(), winuser::IDC_ARROW),
-                hbrBackground: std::ptr::null_mut(),
+                // Paint the client area while the caller prepares the first frame.
+                hbrBackground: wingdi::GetStockObject(wingdi::BLACK_BRUSH as i32).cast(),
                 lpszMenuName: std::ptr::null(),
                 lpszClassName: class_name.as_ptr(),
             };
@@ -668,7 +669,10 @@ impl Window {
             );
             None
         } else {
-            unsafe { winuser::ShowWindow(handle, winuser::SW_NORMAL) };
+            unsafe {
+                winuser::ShowWindow(handle, winuser::SW_NORMAL);
+                winuser::UpdateWindow(handle);
+            }
             Some((handle, hinstance))
         }
     }

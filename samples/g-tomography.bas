@@ -1,7 +1,7 @@
 100 REM AXIAL X-RAY TOMOGRAPHY - Scan a capsule at many heights.
 110 REM Each column of Projection is one axial slice. The sinogram shows the selected slice.
 120 REM The same scan supplies the axial pictures and the reconstructed 3D volume.
-130 SCREEN : MODE 960,540 : MAT BASE 0 : RAD
+130 MODE 960,540 : SCREEN : MAT BASE 0 : RAD
 140 Grid=65 : Last=Grid-1 : Pixels=Grid*Grid : Views=112 : Bins=99 : Parts=10
 150 Span=1.45 : Ds=2*Span/(Bins-1) : Half=Grid/2 : Raster=176
 160 LeftX=44 : VolX=300 : SliceX=692 : Side=224 : SliceY=198 : VolY=62 : VolSide=360

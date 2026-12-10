@@ -1,12 +1,15 @@
 # AVL BASIC sample gallery
 
-AVL BASIC ships with **159 runnable programs**. They are not filler or API
+AVL BASIC ships with **161 runnable programs**. They are not filler or API
 snippets: the collection includes complete visual pieces, playable programs,
 numerical algorithms, interactive explorers, and focused teaching examples.
 
-The 20 visual highlights below are followed by the complete
-159-program catalog. On GitHub, select any image or program name
+The 22 visual highlights below are followed by the complete
+161-program catalog. On GitHub, select any image or program name
 to inspect its BASIC source.
+
+See the [historical examples](historical/README.md) for earlier implementations
+and their current counterparts.
 
 ## Start here
 
@@ -171,8 +174,8 @@ to inspect its BASIC source.
   <a id="highlight-g-knot-light"></a>
   <a href="g-knot-light.bas"><img src="showcase/g-knot-light.png" alt="Procedural Knot Light running in AVL BASIC" width="100%"></a><br>
   <strong>18. Procedural Knot Light</strong><br>
-  A nearby mouse-controlled diffuse light shades a smooth tubular knot; SPACE pauses rotation while the light remains active, and C toggles the 60 FPS cap, with measured FPS in the HUD.<br>
-  <sub><strong>Shows:</strong> parametric mesh · smooth normals · MOUSE · GTRIANGLE · depth buffer</sub><br>
+  A nearby mouse-controlled point light shades a smooth tubular knot drawn with GMESH SCENE. SPACE pauses rotation while the light stays active, C toggles the 60 FPS cap and ESC exits.<br>
+  <sub><strong>Shows:</strong> GMESH · SCENE · parametric mesh · smooth normals · point lighting · MOUSE · depth buffer</sub><br>
   <code>RUN "/samples/g-knot-light.bas"</code>
 </td>
 <td width="50%" valign="top">
@@ -193,6 +196,24 @@ to inspect its BASIC source.
   <sub><strong>Shows:</strong> DEF SUB · DEF FN · LOCAL · array references · block IF · MAT · XPBD · GTRIANGLE · fixed-step physics · state interpolation · MOUSE · FRAME</sub><br>
   <code>RUN "/samples/g-cloth.bas"</code>
 </td>
+<td width="50%" valign="top">
+  <a id="highlight-g-kaykit-cabinet"></a>
+  <a href="g-kaykit-cabinet.bas"><img src="showcase/g-kaykit-cabinet.png" alt="Textured KayKit decorated cabinet running in AVL BASIC" width="100%"></a><br>
+  <strong>21. KayKit Decorated Cabinet</strong><br>
+  Import the decorated cabinet used in Room from a BASIC library that supplies its mesh DATA and loads its separate PNG texture. The display shows measured FPS. T toggles the texture, the mouse moves the light, SPACE pauses rotation, and ESC exits.<br>
+  <sub><strong>Shows:</strong> IMPORT · DATA · TMESH · SCENE · depth buffer · MOUSE · FRAME</sub><br>
+  <code>RUN "/samples/g-kaykit-cabinet.bas"</code>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+  <a id="highlight-g-furniture-room"></a>
+  <a href="g-furniture-room.bas"><img src="showcase/g-furniture-room.png" alt="Furnished 3D room with textured furniture running in AVL BASIC" width="100%"></a><br>
+  <strong>22. KayKit Furniture Room</strong><br>
+  Walk through a furnished room with WASD and look around with the arrow keys. The scene loads eight textured furniture models with IMPORT and draws them with a shared depth buffer and a point light. The display shows measured FPS. Vertical sync starts on. V toggles it, and F toggles the 60 FPS cap.<br>
+  <sub><strong>Shows:</strong> IMPORT · DATA · FMESH · TMESH · SCENE · MESHPOSE · MESHCAMERA · MESHLIGHT · KEYDOWN · shared depth buffer</sub><br>
+  <code>RUN "/samples/g-furniture-room.bas"</code>
+</td>
 <td width="50%"></td>
 </tr>
 </table>
@@ -201,8 +222,10 @@ Every image above was captured from the real Rust runtime.
 
 ## Suggested learning routes
 
-- **From wireframes to perspective texture mapping:** `g-cube2.bas` → `g-cube-tquad.bas`; DATA defines the eight vertices and six face connections, and one native TQUAD per face supplies inverse depth for perspective correction and depth testing.
-- **Interpolate colors and hide faces with depth:** `g-cube.bas` → `g-cube-gouraud.bas`.
+- **From solid meshes to perspective textures.** `g-cube2.bas` uses one mesh from DATA and one depth buffer to draw two cubes with `FMESH`. `g-cube-mesh.bas` switches among flat colors, Gouraud shading and texture mapping for a single cube. In `g-cube-tquad.bas`, press T to compare one `TMESH` call with six `TQUAD` calls for the same textured cube.
+- **Load a textured mesh from a library.** [`g-kaykit-cabinet.bas`](g-kaykit-cabinet.bas) imports the same [mesh library](lib/furniture-bits/cabinet_medium_decorated/cabinet_medium_decorated.bas) as Room, loads its separate PNG texture, and draws the cabinet with `TMESH ... SCENE`. [OBJ-to-DATA guide](obj-to-data/README.md).
+- **Build a room from imported models.** [`g-furniture-room.bas`](g-furniture-room.bas) loads the meshes and textures once, sets each object's pose, and draws the room and furniture into one depth buffer. Keyboard input moves and turns the camera.
+- **Interpolate colors and hide faces with depth:** `g-cube3.bas` → `g-cube-gouraud.bas`.
 - **Move a diffuse light with the mouse:** `g-cube-gouraud.bas` → `g-cube-light.bas`.
 - **Combine perspective textures, lighting, and shared depth:** `g-cube-tquad.bas` + `g-cube-light.bas` → `g-cube-textured-light.bas`; a paused cube and nearby point light expose four vertex brightness values. Move the mouse; F compares nearby/broad light, V toggles vertex markers, SPACE resumes rotation, 1/2 compare texture and lighting, T switches quads/triangles, G toggles the Gouraud fin, M animates the light, C toggles the frame-rate cap, and ESC exits. The four light samples are interpolated across two triangles; a small spot within a face needs explicit subdivision or per-pixel lighting.
 - **Cut holes in 2D textured shapes:** `g-texture-transparent.bas`; compare opaque and transparent rows over a checkerboard. Four columns show TRECTANGLE with automatic UVs, TRECTANGLE with repeating UVs, TTRIANGLE, and TQUAD. Adding final color 6 (magenta) opens the grille holes, just as in SPRITE; ESC exits.
@@ -231,6 +254,7 @@ Every image above was captured from the real Rust runtime.
   follow the four-step tutorial in [English](tutorials/arkanoid/README.md) or
   [español](tutorials/arkanoid/README.es.md).
 - **Compare canvas size and display presentation:** [`g-widescreen.bas`](g-widescreen.bas) starts at 960×540 with `SCREEN FULL ON` and `SCREEN SYNC ON`. Keys **1–4** select the canvas, **F** selects fullscreen and **W** returns to a window; **Alt+Enter** toggles presentation. **V** toggles synchronization and **C** toggles the independent 60 FPS cap. The moving bars use elapsed time, so their speed stays the same. **S** resets graphics state while preserving the presentation and synchronization settings. Try the 4:3 canvas to check mouse coordinates at the black margins; **Esc** closes the window and resets the settings.
+- **Compare frame presentation with VSync.** [`g-vsync.bas`](g-vsync.bas) starts at 640×360 with VSync off and no FPS cap. Press **V** to toggle synchronization and **Esc** to exit. The fast vertical bars make tearing visible on displays that show it. The HUD reports measured FPS and the average time spent in the `FRAME` instruction, including any synchronization wait.
 - **Drive a scrolling time trial:** [`g-dustline.bas`](g-dustline.bas) combines controllable drifts, banked corners, spectators, persistent pixel mud, a session-best ghost and a saved lap record; [see the running sample](showcase/g-dustline.png). Mud is thrown only while sliding and covers track arrows, wooden planks and kerbs. Run `RUN "/samples/g-dustline.bas"`. Use arrows or WASD to drive, SPACE for the handbrake, P to pause, R to restart, G to show or hide the ghost, M to mute, and ESC to exit. The ghost appears after the first valid lap and is replaced when you improve the session best, accompanied by a brighter lap sound. Colored splits compare each sector with its best time from completed valid session laps; the minimap highlights the latest completed sector until the next split or the finish. Restarting preserves session records and the ghost, and recording continues while the ghost is hidden. Invalid laps and demo laps cannot improve session records. At the title screen, ENTER starts and D runs the demo.
   Dustline starts at 960×540 in fullscreen with the pointer hidden. Press **1** for 960×540 or **2** for 1280×720 during play or on the title screen. Press **V** to toggle display synchronization and **F** to toggle the 60 FPS cap. Use **U** for fullscreen, **J** for a window or **Alt+Enter** to switch between them. On supported Linux XWayland desktops, fullscreen automatically presents through a 1280×720 surface scaled to the monitor, independently of the drawing canvas. Windows and Linux desktops without that capability use ordinary fullscreen.
   Dustline starts with **SYNC ON** and **UNLIMITED** rendering. Synchronization can still wait for display refresh. The HUD shows measured **FPS** and **MAX**, the longest complete frame interval in the last measurement window (about one second), in milliseconds. These intervals include drawing, presentation, synchronization and any frame-limit wait. The game measures them before clamping the time used by physics, so a long stall remains visible. Switching the FPS cap or resolution resets the statistics. Synchronization improves presentation regularity but may add input latency. Physics keeps its fixed 120 Hz timestep in all settings.
@@ -244,7 +268,7 @@ Every image above was captured from the real Rust runtime.
 - **Save and recover data:** `f-scores.bas` → `f-text.bas` → `f-records.bas`.
 - **Reuse routines across programs.** Run [`rule30.bas`](rule30.bas) for a text pattern, then [`g-cellular-automata.bas`](g-cellular-automata.bas) for an interactive comparison of Rules 30 and 90. Both import [`lib/automata.bas`](lib/automata.bas). `Automata.FNCell(L,C,R,RuleNo)` computes one cell, and `CALL Automata.NextGeneration(Cells,RuleNo)` updates the caller's whole array.
 
-## Full catalog — 159 programs
+## Full catalog — 161 programs
 
 The catalog separates polished pieces from small, purposeful probes. That
 makes the latter easier to find without pretending every test is a headline
@@ -289,22 +313,25 @@ demo.
 | <a id="sample-g-maze"></a>[`g-maze.bas`](g-maze.bas) [★](#highlight-g-maze) | A fresh maze appears with its solution stitched through it in a dashed path. | DFS/Prim, bit masks, path reconstruction |
 | <a id="sample-g-random"></a>[`g-random.bas`](g-random.bas) | Random walk runs until it reaches the border. | RND, DRAW, boundary detection |
 
-### 3D, lighting, and texture mapping (23)
+### 3D, lighting, and texture mapping (26)
 
 | Sample | What it demonstrates | Techniques |
 |---|---|---|
 | <a id="sample-g-animation"></a>[`g-animation.bas`](g-animation.bas) | A camera rotates around a mathematical surface with fixed lighting; SPACE pauses motion and C toggles the 60 FPS cap. | MAT, @, GTRIANGLE, procedural mesh, camera rotation, vertex lighting, FRAME |
 | <a id="sample-g-animation2"></a>[`g-animation2.bas`](g-animation2.bas) [★](#highlight-g-animation2) | A rotating light shades a mathematical surface while the camera stays fixed; SPACE pauses motion and C toggles the 60 FPS cap. | MAT, @, GTRIANGLE, procedural mesh, moving light, vertex lighting, FRAME |
 | <a id="sample-g-cloth"></a>[`g-cloth.bas`](g-cloth.bas) [★](#highlight-g-cloth) | Watch satin cloth fall and drape over a sphere in real time; SPACE pauses, R restarts the fall, and mouse dragging pulls the fabric while it runs. | DEF SUB, DEF FN, LOCAL, array references, block IF, MAT, XPBD, GTRIANGLE, fixed-step physics, state interpolation, MOUSE, FRAME |
-| <a id="sample-g-cube"></a>[`g-cube.bas`](g-cube.bas) | Filled rotating cube with hidden-face removal. | 3D projection, back-face culling, FTRIANGLE |
 | <a id="sample-g-cube-gouraud"></a>[`g-cube-gouraud.bas`](g-cube-gouraud.bas) | One rotating cube combines interpolated corner colors and hidden-face removal; Z toggles depth, SPACE pauses rotation, and C toggles the 60 FPS cap, with measured FPS in the HUD. | GTRIANGLE, RGB interpolation, array depth buffer |
-| <a id="sample-g-cube-light"></a>[`g-cube-light.bas`](g-cube-light.bas) | A mouse-controlled diffuse light shades a rotating cube; SPACE pauses rotation while the light remains active, and C toggles the 60 FPS cap, with measured FPS in the HUD. | MOUSE, Lambert lighting, GTRIANGLE, depth buffer |
+| <a id="sample-g-cube-light"></a>[`g-cube-light.bas`](g-cube-light.bas) | A mouse-controlled point light shades a rotating cube. SPACE pauses rotation while the light stays active, C toggles the 60 FPS cap and ESC exits. [Historical version with manual lighting and projection](historical/g-cube-light-original.bas). | GMESH, SCENE, DATA, point lighting, MOUSE, depth buffer |
 | <a id="sample-g-cube-textured-light"></a>[`g-cube-textured-light.bas`](g-cube-textured-light.bas) | A paused copper-textured cube exposes four vertex brightness values under a nearby mouse-controlled point light; F compares broad lighting, V toggles markers, SPACE rotates, and a Gouraud fin shares the depth buffer. | TTRIANGLE, TQUAD, perspective correction, RGB modulation, vertex lighting, distance attenuation, GTRIANGLE, shared depth buffer, MOUSE |
-| <a id="sample-g-knot-light"></a>[`g-knot-light.bas`](g-knot-light.bas) [★](#highlight-g-knot-light) | A nearby mouse-controlled diffuse light shades a smooth tubular knot; SPACE pauses rotation while the light remains active, and C toggles the 60 FPS cap, with measured FPS in the HUD. | parametric mesh, smooth normals, MOUSE, GTRIANGLE, depth buffer |
+| <a id="sample-g-knot-light"></a>[`g-knot-light.bas`](g-knot-light.bas) [★](#highlight-g-knot-light) | A nearby mouse-controlled point light shades a smooth tubular knot drawn with GMESH SCENE. SPACE pauses rotation while the light stays active, C toggles the 60 FPS cap and ESC exits. [Historical benchmark with T to switch between GTRIANGLE and GMESH](historical/g-knot-light-original.bas). | GMESH, SCENE, parametric mesh, smooth normals, point lighting, MOUSE, depth buffer |
 | <a id="sample-g-shadow"></a>[`g-shadow.bas`](g-shadow.bas) | An introductory cast-shadow example with a mouse-controlled point light, an arch, and a uniform 96 x 96 floor grid; S toggles shadows and C toggles the 60 FPS cap, with measured FPS in the HUD. | GTRIANGLE, cast shadows, uniform floor mesh, MOUSE, depth buffers, FRAME |
 | <a id="sample-g-shadow-adaptive"></a>[`g-shadow-adaptive.bas`](g-shadow-adaptive.bas) [★](#highlight-g-shadow-adaptive) | Move the light with the mouse and watch the arch cast shadows across the floor. | GTRIANGLE, cast shadows, shared calculations, conservative bounds, adaptive floor mesh |
-| <a id="sample-g-cube2"></a>[`g-cube2.bas`](g-cube2.bas) | Two depth-sorted cubes orbit in opposite phases. | 3D projection, depth sorting, FTRIANGLE |
-| <a id="sample-g-cube3"></a>[`g-cube3.bas`](g-cube3.bas) | Rotating cube fills outlined faces using flood fill. | 3D projection, DRAW, FILL |
+| <a id="sample-g-cube2"></a>[`g-cube2.bas`](g-cube2.bas) | Two solid cubes orbit in opposite phases using one mesh from DATA and a shared depth buffer. FPS is reported in the console. ESC exits. [Historical version with manual projection](historical/g-cube2-original.bas). | FMESH, SCENE, DATA, shared depth buffer |
+| <a id="sample-g-cube"></a><a id="sample-g-cube3"></a>[`g-cube3.bas`](g-cube3.bas) | A solid rotating cube uses one mesh from DATA and FMESH SCENE. [Original with DRAW and FILL](historical/g-cube3-original.bas) · [Later FTRIANGLE version](historical/g-cube.bas). | FMESH, SCENE, DATA, depth buffer |
+| <a id="sample-g-cube-mesh"></a>[`g-cube-mesh.bas`](g-cube-mesh.bas) | One cube from DATA shows flat color (1), Gouraud shading (2) and texture mapping (3). A line and a flat triangle pass through the cube using shared depth. L toggles the line and T toggles the triangle. Move the mouse to move the light, press SPACE to pause rotation or ESC to exit. | FMESH, GMESH, TMESH, SCENE, DATA, GLINE, FTRIANGLE, shared depth buffer, MOUSE |
+| <a id="sample-g-utah-teapot"></a>[`g-utah-teapot.bas`](g-utah-teapot.bas) | Martin Newell's Utah Teapot in Frank Crow's 1987 version, loaded from DATA. Press 1 for flat shading, 2 for Gouraud, L for the line and T for the triangle. Move the mouse to move the light, press SPACE to pause rotation or ESC to exit. | FMESH, GMESH, SCENE, DATA, GLINE, FTRIANGLE, shared depth buffer, MOUSE |
+| <a id="sample-g-kaykit-cabinet"></a>[`g-kaykit-cabinet.bas`](g-kaykit-cabinet.bas) [★](#highlight-g-kaykit-cabinet) | Import the decorated cabinet used in Room from a BASIC library that supplies its mesh DATA and loads its separate PNG texture. The display shows measured FPS. T toggles the texture, the mouse moves the light, SPACE pauses rotation, and ESC exits. | IMPORT, DATA, TMESH, SCENE, depth buffer, MOUSE, FRAME |
+| <a id="sample-g-furniture-room"></a>[`g-furniture-room.bas`](g-furniture-room.bas) [★](#highlight-g-furniture-room) | Walk through a furnished room with WASD and look around with the arrow keys. The scene loads eight textured furniture models with IMPORT and draws them with a shared depth buffer and a point light. The display shows measured FPS. Vertical sync starts on. V toggles it, and F toggles the 60 FPS cap. | IMPORT, DATA, FMESH, TMESH, SCENE, MESHPOSE, MESHCAMERA, MESHLIGHT, KEYDOWN, shared depth buffer |
 | <a id="sample-g-cube-tquad"></a>[`g-cube-tquad.bas`](g-cube-tquad.bas) | Eight vertices defined in DATA and six native perspective-correct TQUAD faces form a spinning textured cube with depth testing. | 3D projection, DATA, perspective correction, depth buffer, TQUAD |
 | <a id="sample-g-cube-transparent"></a>[`g-cube-transparent.bas`](g-cube-transparent.bas) | Six perspective-correct grille faces rotate over a four-corner Gouraud background; transparent texels reveal farther faces and background colors through a shared depth buffer. | TQUAD, color-key transparency, SPRITE$, perspective correction, GTRIANGLE, RGB interpolation, shared depth buffer |
 | <a id="sample-g-demo"></a>[`g-demo.bas`](g-demo.bas) | Filled rotating cube behind a diagonal text scroll. | 3D projection, FTRIANGLE, LDIR |
@@ -314,8 +341,6 @@ demo.
 | <a id="sample-g-raytracer"></a>[`g-raytracer.bas`](g-raytracer.bas) [★](#highlight-g-raytracer) | A 640×480 glass-and-mirrors scene ray-traced entirely in BASIC. | ray tracing, Fresnel, reflection and refraction |
 | <a id="sample-g-sphere"></a>[`g-sphere.bas`](g-sphere.bas) | Parametric line sweep sketches a colored sphere. | parametric plotting, SCALE, DRAW |
 | <a id="sample-g-voxel"></a>[`g-voxel.bas`](g-voxel.bas) [★](#highlight-g-voxel) | Fly over a procedural landscape with filtered lighting, cached fog colors and adjustable viewing distance. | voxel terrain, procedural generation, lighting, fog, FRAME |
-| <a id="sample-g-warp"></a>[`g-warp.bas`](g-warp.bas) | Drag nine pins to deform a textured sheet. Press W to animate it, G for the grid, or Space to reset. | thin-plate spline, MAT SOLVE, texture mapping, mouse input |
-| <a id="sample-g-warp-28"></a>[`g-warp-28.bas`](g-warp-28.bas) | A denser 28 × 28 mesh for the same pin-controlled elastic sheet. | thin-plate spline, MAT SOLVE, texture mapping, mouse input |
 
 ### Fractals, curves, and procedural geometry (16)
 
@@ -420,7 +445,7 @@ demo.
 | <a id="sample-g-swap"></a>[`g-swap.bas`](g-swap.bas) | Benchmarks swapping two full-screen graphics buffers. | BLOAD, SCREEN, SWAP |
 | <a id="sample-g-texture-rotation"></a>[`g-texture-rotation.bas`](g-texture-rotation.bas) | Two textured triangles turn a translucent picture over a background. | TTRIANGLE, ALPHA, BLOAD, FRAME |
 
-### Input, events, and timing (7)
+### Input, events, and timing (8)
 
 | Sample | What it demonstrates | Techniques |
 |---|---|---|
@@ -428,6 +453,7 @@ demo.
 | <a id="sample-g-input"></a>[`g-input.bas`](g-input.bas) | Collects name and age through graphical input fields. | GINPUT, GPRINT, PAUSE |
 | <a id="sample-g-mouse"></a>[`g-mouse.bas`](g-mouse.bas) | Draws rectangles from mouse press-and-release events. | ON MOUSE, event callbacks, FRECTANGLE |
 | <a id="sample-g-mouse2"></a>[`g-mouse2.bas`](g-mouse2.bas) | Freehand drawing follows mouse drag events. | LEFTDRAG, MASK, DRAW |
+| <a id="sample-g-vsync"></a>[`g-vsync.bas`](g-vsync.bas) | Compare fast vertical bars with VSync off and on. Press V to toggle it or Esc to exit. | SCREEN SYNC, FRAME, TIME, FRECTANGLE, KEYDOWN |
 | <a id="sample-g-widescreen"></a>[`g-widescreen.bas`](g-widescreen.bas) | Compare 16:9 modes, fullscreen presentation, Alt+Enter, scaled mouse coordinates and synchronization on moving bars. | MODE, SCREEN FULL, SCREEN SYNC, FRAME, TIME, WIDTH, HEIGHT, MOUSEX, MOUSEY |
 | <a id="sample-inkey"></a>[`inkey.bas`](inkey.bas) | Displays console key input and numeric codes. | INKEY$, ASC, console input |
 | <a id="sample-interrupts"></a>[`interrupts.bas`](interrupts.bas) | Scheduled callbacks race to guess a random letter. | EVERY, AFTER, callbacks |
@@ -472,7 +498,7 @@ program, then reads it back.
 | <a id="sample-powermul"></a>[`powermul.bas`](powermul.bas) | Computes arbitrary-precision integer powers by block multiplication. | DEF SUB, block multiplication, PRINT USING |
 | <a id="sample-rule30"></a>[`rule30.bas`](rule30.bas) | Prints 31 generations of Rule 30 with `#` and uses the imported function to evaluate the neighborhood `100`. | IMPORT, qualified functions, array references, cellular automata |
 
-★ Featured in the 20-example gallery.
+★ Featured in the 22-example gallery.
 
 ## Run from a shell
 

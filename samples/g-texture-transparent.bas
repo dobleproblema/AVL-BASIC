@@ -1,6 +1,6 @@
 100 REM Optional final transparent color, just like SPRITE: 6 is magenta.
 110 REM Compare both rows: adding the final 6 makes magenta transparent. ESC exits.
-120 SCREEN : MODE 640 : PAPER RGB(12,17,27) : CLG : SMALLFONT TRANSPARENT
+120 MODE 640 : SCREEN : PAPER RGB(12,17,27) : CLG : SMALLFONT TRANSPARENT
 130 REM Draw a pale grille on magenta, then capture it as a 32x32 texture.
 140 FOR Y=0 TO 31 : FOR X=0 TO 31
 150 CC=6 : IF X MOD 8<2 OR Y MOD 8<2 THEN CC=RGB(235,220,180)

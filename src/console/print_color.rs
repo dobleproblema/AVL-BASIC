@@ -31,7 +31,7 @@ pub(crate) fn print_color_depth(ansi: bool) -> Option<PrintColorDepth> {
     })
 }
 
-fn color_depth_from_environment(
+pub(super) fn color_depth_from_environment(
     term: &str,
     colorterm: &str,
     windows_terminal: bool,

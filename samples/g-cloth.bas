@@ -3,7 +3,7 @@
 30 ' Drag with the mouse while running; arrow keys orbit; +/- zoom.
 40 ' S: shadows; B: sphere motion; W: wind; M: material.
 50 ' R restarts the fall; ESC exits.
-60 SCREEN : MODE 800 : RAD : PAPER 0 : CLG : MAT BASE 0
+60 MODE 800 : SCREEN : RAD : PAPER 0 : CLG : MAT BASE 0
 70 WidthPx=WIDTH : HeightPx=HEIGHT : CentreX=WidthPx*.5 : CentreY=HeightPx*.49 : FocalLength=WidthPx*1.04
 80 ' CellsX and CellsY count cloth cells; PhysicsHz sets simulation steps per second.
 90 ' Uncomment the smaller-sheet configuration below for fewer particles.

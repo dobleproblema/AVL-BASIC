@@ -1,7 +1,7 @@
 100 REM A large multicolored anime fairy fades over a sunny anime background.
 110 REM ALPHA fades the entire sprite from invisible to opaque.
 120 REM SPACE: pause; C: FPS cap; ESC: exit.
-130 SCREEN : MODE 640 : RAD : PAPER 0 : CLG OFFSCREEN : SMALLFONT TRANSPARENT
+130 MODE 640 : SCREEN : RAD : PAPER 0 : CLG OFFSCREEN : SMALLFONT TRANSPARENT
 140 BLOAD "assets/anime.png",BACKGROUND$
 150 BLOAD "assets/fairy-layers-rgba.png",FAIRY$
 155 REM The RGB load discards per-pixel alpha. Black marks the transparent exterior.

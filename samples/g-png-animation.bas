@@ -1,6 +1,6 @@
 100 REM A short PNG dance loop. Press ESC to exit.
 105 REM Load every frame once; PlaybackFps sets the animation speed.
-110 SCREEN : MODE 640
+110 MODE 640 : SCREEN
 120 FrameCount=8 : PlaybackFps=6
 130 DIM Picture$(FrameCount-1)
 140 FOR FrameIndex=0 TO FrameCount-1

@@ -12,6 +12,9 @@ fn contextual_syntax_and_identifiers_keep_their_case_in_both_orders() {
         ("solve", "MAT X=SOLVE(A,B)"),
         ("import", r#"IMPORT "lib.bas" AS helper"#),
         ("wheel", "ON MOUSE WHEEL GOSUB Handler"),
+        ("scene", "FMESH D,V,F,C SCENE"),
+        ("scene", "GMESH D,V,F SCENE"),
+        ("scene", "TMESH T$,D,V,F,UV SCENE"),
     ] {
         for syntax_first in [true, false] {
             let directory = tempfile::tempdir().unwrap();

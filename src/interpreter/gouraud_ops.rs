@@ -1,10 +1,20 @@
-//! Generic perspective Gouraud triangle command with a caller-owned depth array.
+//! Unindexed flat and Gouraud primitives with a caller-owned depth array.
 use super::*;
 
+pub(super) type CompiledGouraud = CompiledGouraudPrimitive<3>;
+pub(super) type CompiledGouraudLine = CompiledGouraudPrimitive<2>;
+
 #[derive(Debug, Clone)]
-pub(super) struct CompiledGouraud {
+pub(super) struct CompiledGouraudPrimitive<const VERTICES: usize> {
     depth: String,
     values: Box<[CompiledNumberExpr]>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct CompiledFlatTriangle {
+    depth: String,
+    coordinates: Box<[CompiledNumberExpr]>,
+    color: Option<CompiledColorExpr>,
 }
 
 #[cfg(test)]
@@ -112,46 +122,132 @@ mod tests {
     }
 }
 
-impl CompiledGouraud {
+impl<const VERTICES: usize> CompiledGouraudPrimitive<VERTICES> {
     pub(super) fn compile(source: &str) -> BasicResult<Self> {
         let args = split_arguments(source);
-        if args.len() != 19 || args.iter().any(|a| a.trim().is_empty()) {
+        if args.len() != VERTICES * 6 + 1 || args.iter().any(|a| a.trim().is_empty()) {
             return Err(BasicError::new(ErrorCode::ArgumentMismatch));
         }
-        let name = args[0].trim();
-        if !is_basic_identifier(name) {
-            return Err(BasicError::new(ErrorCode::Syntax));
-        }
-        if name.ends_with('$') {
-            return Err(BasicError::new(ErrorCode::TypeMismatch));
-        }
+        let depth = depth_array_name(&args[0])?;
         let values = args[1..]
             .iter()
             .map(|s| compile_number_expression(s.trim()))
             .collect::<BasicResult<Vec<_>>>()?;
         Ok(Self {
-            depth: name.to_ascii_uppercase(),
+            depth,
             values: values.into_boxed_slice(),
         })
     }
 }
 
+impl CompiledFlatTriangle {
+    pub(super) fn compile(args: &[String], has_alpha: bool) -> BasicResult<Self> {
+        if has_alpha
+            || !(10..=11).contains(&args.len())
+            || args.iter().any(|arg| arg.trim().is_empty())
+        {
+            return Err(BasicError::new(ErrorCode::ArgumentMismatch));
+        }
+        let depth = depth_array_name(&args[0])?;
+        let coordinates = args[1..10]
+            .iter()
+            .map(|arg| compile_number_expression(arg.trim()))
+            .collect::<BasicResult<Vec<_>>>()?
+            .into_boxed_slice();
+        let color = args
+            .get(10)
+            .map(|arg| compile_color_expression(arg.trim()))
+            .transpose()?;
+        Ok(Self {
+            depth,
+            coordinates,
+            color,
+        })
+    }
+}
+
+fn depth_array_name(source: &str) -> BasicResult<String> {
+    let name = source.trim();
+    if !is_basic_identifier(name) {
+        return Err(BasicError::new(ErrorCode::Syntax));
+    }
+    if name.ends_with('$') {
+        return Err(BasicError::new(ErrorCode::TypeMismatch));
+    }
+    Ok(name.to_ascii_uppercase())
+}
+
 impl Interpreter {
+    pub(super) fn execute_compiled_flat_triangle(
+        &mut self,
+        compiled: &CompiledFlatTriangle,
+    ) -> BasicResult<()> {
+        let vertices = self.eval_depth_vertices(&compiled.coordinates)?;
+        let color = compiled
+            .color
+            .as_ref()
+            .map(|expr| expr.eval(self))
+            .transpose()?;
+        self.draw_depth_primitive(&compiled.depth, |graphics, depth, width, height| {
+            graphics.flat_depth_triangle(vertices, color, depth, width, height)
+        })
+    }
+
     pub(super) fn execute_compiled_gouraud(
         &mut self,
         compiled: &CompiledGouraud,
     ) -> BasicResult<()> {
-        // An expression can call a function and rebind/REDIM the depth array.
-        // Resolve the array only after all expressions have been evaluated.
-        let mut vertices = [[0.0; 6]; 3];
-        for (i, expr) in compiled.values.iter().enumerate() {
-            vertices[i / 6][i % 6] = expr.eval(self).map_err(|e| self.with_current_line(e))?;
+        self.draw_gouraud_primitive(compiled, Graphics::gouraud_triangle)
+    }
+
+    pub(super) fn execute_compiled_gouraud_line(
+        &mut self,
+        compiled: &CompiledGouraudLine,
+    ) -> BasicResult<()> {
+        self.draw_gouraud_primitive(compiled, Graphics::gouraud_line)
+    }
+
+    fn draw_gouraud_primitive<const VERTICES: usize>(
+        &mut self,
+        compiled: &CompiledGouraudPrimitive<VERTICES>,
+        draw: impl FnOnce(
+            &mut Graphics,
+            [[f64; 6]; VERTICES],
+            &mut [f64],
+            usize,
+            usize,
+        ) -> BasicResult<()>,
+    ) -> BasicResult<()> {
+        let vertices = self.eval_depth_vertices(&compiled.values)?;
+        self.draw_depth_primitive(&compiled.depth, |graphics, depth, width, height| {
+            draw(graphics, vertices, depth, width, height)
+        })
+    }
+
+    fn eval_depth_vertices<const VERTICES: usize, const COORDINATES: usize>(
+        &mut self,
+        expressions: &[CompiledNumberExpr],
+    ) -> BasicResult<[[f64; COORDINATES]; VERTICES]> {
+        let mut vertices = [[0.0; COORDINATES]; VERTICES];
+        for (expr, coordinate) in expressions.iter().zip(vertices.iter_mut().flatten()) {
+            *coordinate = expr.eval(self).map_err(|e| self.with_current_line(e))?;
         }
+        Ok(vertices)
+    }
+
+    #[inline]
+    fn draw_depth_primitive(
+        &mut self,
+        depth_name: &str,
+        draw: impl FnOnce(&mut Graphics, &mut [f64], usize, usize) -> BasicResult<()>,
+    ) -> BasicResult<()> {
+        // Expressions can call a function and rebind or REDIM the array.
+        // Resolve the depth binding after evaluating all of them.
         let blocked = self.graphics_window_blocked();
         if !blocked && !self.graphics_window_ready_for_program_drawing() {
             self.ensure_graphics_window()?;
         }
-        let key = self.array_lookup_key(&compiled.depth).into_owned();
+        let key = self.array_lookup_key(depth_name).into_owned();
         let error_line = self.current_line;
         let error = |code| {
             let mut e = BasicError::new(code);
@@ -168,14 +264,18 @@ impl Interpreter {
         let ArrayData::Number(ref mut depth) = array.data else {
             return Err(error(ErrorCode::TypeMismatch));
         };
-        self.graphics
-            .gouraud_triangle(vertices, depth, array.dims[0] + 1, array.dims[1] + 1)
-            .map_err(|mut e| {
-                if e.line.is_none() {
-                    e.line = error_line;
-                }
-                e
-            })?;
+        draw(
+            &mut self.graphics,
+            depth,
+            array.dims[0] + 1,
+            array.dims[1] + 1,
+        )
+        .map_err(|mut e| {
+            if e.line.is_none() {
+                e.line = error_line;
+            }
+            e
+        })?;
         array.clear_debug_write();
         if blocked {
             Ok(())

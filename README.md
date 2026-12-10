@@ -15,6 +15,20 @@ audio playback.
 The project is built around the Rust runtime: a fast native executable for
 daily use, packaged distribution, and source builds.
 
+## What's new in 1.8
+
+`FMESH`, `GMESH` and `TMESH` draw indexed meshes with flat colors, Gouraud
+shading or textures. Add `SCENE` to transform, light, project and clip a model
+using the active pose, camera and light. Start with the
+[two orbiting cubes](samples/g-cube2.bas) or explore the
+[furnished room](samples/g-furniture-room.bas) with a movable camera.
+
+The [textured cabinet](samples/g-kaykit-cabinet.bas) loads model data with
+`IMPORT` and reads its texture separately. The included
+[OBJ converter](samples/obj-to-data/README.md) prepares those files.
+The [Utah teapot](samples/g-utah-teapot.bas) combines a Gouraud mesh with a
+depth-tested gradient line and flat triangle.
+
 ## What's new in 1.7
 
 Enter `PROFILE` after loading a program to see which lines and routines take
@@ -119,14 +133,16 @@ continues. On macOS, `MOUSE OFF` hides the pointer and it remains free to move.
 See [manual section 6.8](MANUAL.txt).
 
 `SCREEN SYNC ON` synchronizes explicit `FRAME` calls with display refresh in
-windows or fullscreen. It uses the Windows compositor, X11 Present on Linux,
-and the Metal presentation layer on macOS.
+windows or fullscreen. Windows uses a DXGI flip chain, with GDI and the desktop
+compositor as fallback. Linux uses X11 Present and macOS uses the Metal
+presentation layer.
 `SCREEN SYNC OFF` is the default. Both bare `FRAME` and `FRAME fps` support it:
 synchronization can wait even without an FPS cap, and slower drawing can miss
 refreshes. It reduces tearing and irregular presentation but may add input
 latency. `MODE` and `SCREEN` preserve this setting; `SCREEN CLOSE` resets it.
 The [widescreen example](samples/g-widescreen.bas) compares these options with
-moving bars, Alt+Enter and mouse coordinates. Dustline starts at 960×540 with
+moving bars, Alt+Enter and mouse coordinates. The [VSync example](samples/g-vsync.bas)
+uses faster bars to make tearing easier to see. Dustline starts at 960×540 with
 synchronization enabled. Press 1 for 960×540 or 2 for 1280×720, V to toggle
 synchronization, or F to toggle the optional 60 FPS cap.
 
@@ -222,7 +238,10 @@ not mockups or engine screenshots:
 </tr>
 </table>
 
-**[Explore all 20 visual highlights and the complete 159-program catalog →](samples/README.md)**
+The [furnished-room example](samples/g-furniture-room.bas) loads eight models
+with `IMPORT` and lets you walk through the scene with a first-person camera.
+
+**[Explore all 22 visual highlights and the complete 161-program catalog →](samples/README.md)**
 
 ## Download
 
@@ -246,7 +265,7 @@ For a Mac with Apple silicon, download `avl-basic-*-macos-arm64.zip` from
 [GitHub Releases](https://github.com/dobleproblema/AVL-BASIC/releases/latest)
 and double-click the ZIP in Finder to extract it. It contains the standalone
 `avl-basic` interpreter and a launcher with the AVL BASIC icon. The
-interpreter targets macOS 11.0 or later. It is signed ad hoc and distributed
+interpreter targets macOS 12.0 (Monterey) or later. It is signed ad hoc and distributed
 without Apple notarization. macOS may ask you to approve the launcher and
 interpreter separately. If a launch is blocked, verify the ZIP against the
 release's `SHA256SUMS`, then choose **Open Anyway** under **System Settings →
@@ -300,7 +319,7 @@ RUN "samples/g-old-school.bas"
 `HELP topic` gives a compact syntax and parameter reminder. Its complete
 catalog is compiled into the executable: the interpreter never needs the
 source catalog, this README, the manuals, or the sample tree at runtime. The
-159 sample programs and their visual gallery are optional companion material.
+161 sample programs and their visual gallery are optional companion material.
 
 The [Arkanoid tutorial folder](samples/tutorials/arkanoid/) contains four programs
 that take you from moving a paddle to breaking bricks. Follow the guide in
@@ -325,7 +344,7 @@ Requirements:
 
 - Rust 1.99.0 (selected by `rust-toolchain.toml` on every platform)
 - A native desktop environment for the graphics window
-- Apple command-line developer tools when building on macOS
+- macOS 12.0 or later and Apple command-line developer tools for macOS builds
 
 Use rustup so the repository selects the same compiler on Windows, Linux/WSL
 and macOS.
@@ -338,9 +357,8 @@ Build the interpreter for development:
 cargo build --release
 ```
 
-Official prebuilt Windows and Linux releases use profile-guided optimization
-(PGO) with representative workloads. The macOS package uses the standard
-optimized release build.
+Official Windows, Linux and macOS packages use profile-guided optimization
+(PGO) with representative workloads for each platform.
 
 Audio uses Kira and CPAL, with built-in decoding for WAV PCM, MP3, Ogg Vorbis,
 and FLAC. On Linux, building also requires `pkg-config` and the ALSA development
@@ -452,7 +470,7 @@ connection.
 
 - [`src/`](src/): interpreter, parser helpers, graphics, console, and window backend
 - [`tests/`](tests/): Rust unit and integration tests
-- [`samples/`](samples/): 159 BASIC programs and their browsable catalog
+- [`samples/`](samples/): 161 BASIC programs and their browsable catalog
 - [`samples/showcase/`](samples/showcase/): runtime captures of the examples
 - [`samples/assets/`](samples/assets/): image and audio assets used by examples
 - [`assets/fonts/`](assets/fonts/): editable embedded bitmap font source

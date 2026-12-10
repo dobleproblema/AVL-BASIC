@@ -22,6 +22,7 @@ mod mat_solve;
 mod mat_stats;
 mod mat_subarrays;
 mod mat_transpose;
+mod mesh_ops;
 #[cfg(test)]
 mod mouse_wheel_tests;
 mod numeric_block;
@@ -43,7 +44,7 @@ mod texture_ops_tests;
 mod texture_transparency_tests;
 
 use alpha_ops::compile_alpha_clause;
-use gouraud_ops::CompiledGouraud;
+use gouraud_ops::{CompiledFlatTriangle, CompiledGouraud, CompiledGouraudLine};
 use imports::{import_argument, is_import_alias, ActiveModule, ImportDeclaration, ImportedModule};
 use local_array_pool::LocalArrayPool;
 use mat_compiled::CompiledMatAssignment;
@@ -52,6 +53,10 @@ use mat_subarrays::{CopyReference, MatPrintSource};
 pub(crate) use pack_validation::validate_pack;
 use string_variables::StringVariables;
 use sub_bindings::{SubBindingPlan, SubCallBindings};
+use mesh_ops::{
+    ActiveMeshScene, CompiledFlatMesh, CompiledGouraudMesh, CompiledMeshSettings, CompiledTexturedMesh,
+    MeshSettingsKind,
+};
 use texture_ops::{
     compile_textured_quad_statement, compile_textured_triangle_statement, CompiledTexturedQuad,
     CompiledTexturedTriangle,
@@ -2174,12 +2179,18 @@ enum CachedCommand {
     Draw(Rc<CompiledDraw>),
     Rect(Rc<CompiledRect>),
     Triangle(Rc<CompiledTriangle>),
+    FlatTriangle(Rc<CompiledFlatTriangle>),
     Gouraud(Rc<CompiledGouraud>),
+    GouraudLine(Rc<CompiledGouraudLine>),
+    FlatMesh(Rc<CompiledFlatMesh>),
+    GouraudMesh(Rc<CompiledGouraudMesh>),
+    MeshSettings(Rc<CompiledMeshSettings>),
     Circle(Rc<CompiledCircle>),
     Fill(Rc<CompiledFill>),
     TexturedRect(Rc<CompiledTexturedRect>),
     TexturedTriangle(Rc<CompiledTexturedTriangle>),
     TexturedQuad(Rc<CompiledTexturedQuad>),
+    TexturedMesh(Rc<CompiledTexturedMesh>),
     InlineIfGuard {
         condition: Rc<CompiledNumberExpr>,
         false_cmd_idx: usize,
@@ -2778,6 +2789,7 @@ pub struct Interpreter {
     #[cfg(test)]
     print_color_depth_for_test: Option<console::PrintColorDepth>,
     pub graphics: Graphics,
+    active_mesh_scene: ActiveMeshScene,
     graphics_window: Option<GraphicsWindow>,
     graphics_fullscreen_requested: bool,
     graphics_sync_enabled: bool,
@@ -2916,6 +2928,7 @@ impl Interpreter {
             #[cfg(test)]
             print_color_depth_for_test: None,
             graphics: Graphics::default(),
+            active_mesh_scene: ActiveMeshScene::default(),
             graphics_window: None,
             graphics_fullscreen_requested: false,
             graphics_sync_enabled: false,
@@ -4415,6 +4428,7 @@ impl Interpreter {
     fn prepare_run(&mut self) -> BasicResult<()> {
         self.data_files.close_all()?;
         self.reset_audio();
+        self.active_mesh_scene = ActiveMeshScene::default();
         self.numeric_variables.clear();
         self.string_variables.clear();
         self.texture_cache.clear();
@@ -5795,8 +5809,15 @@ impl Interpreter {
     }
 
     fn should_present_dirty_graphics_at_run_boundary(&self) -> bool {
+        #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+        let deferred = self
+            .graphics_window
+            .as_ref()
+            .is_some_and(GraphicsWindow::has_pending_frame);
+        #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+        let deferred = false;
         self.should_present_at_run_boundary()
-            && self.graphics_window_dirty
+            && (self.graphics_window_dirty || deferred)
             && !self.graphics_window_closed_by_current_run
     }
 
@@ -6029,6 +6050,7 @@ impl Interpreter {
             "CLEAR" => {
                 self.data_files.close_all()?;
                 self.reset_audio();
+                self.active_mesh_scene = ActiveMeshScene::default();
                 for name in self.immediate_functions.keys() {
                     self.functions.remove(name);
                     self.single_line_function_cache.remove(name.as_str());
@@ -6158,8 +6180,36 @@ impl Interpreter {
                     .map_err(|e| self.with_current_line(e))?;
                 self.execute_compiled_gouraud(&compiled)
             }
+            "GLINE" => {
+                let compiled = CompiledGouraudLine::compile(command[5..].trim())
+                    .map_err(|error| self.with_current_line(error))?;
+                self.execute_compiled_gouraud_line(&compiled)
+            }
+            "FMESH" => {
+                let compiled = CompiledFlatMesh::compile(command[5..].trim())
+                    .map_err(|error| self.with_current_line(error))?;
+                self.execute_compiled_flat_mesh(&compiled)
+            }
+            "GMESH" => {
+                let compiled = CompiledGouraudMesh::compile(command[5..].trim())
+                    .map_err(|error| self.with_current_line(error))?;
+                self.execute_compiled_gouraud_mesh(&compiled)
+            }
+            keyword @ ("MESHPOSE" | "MESHCAMERA" | "MESHLIGHT") => {
+                let compiled = CompiledMeshSettings::compile(
+                    MeshSettingsKind::from_keyword(keyword),
+                    command[keyword.len()..].trim(),
+                )
+                .map_err(|error| self.with_current_line(error))?;
+                self.execute_compiled_mesh_settings(&compiled)
+            }
             "TTRIANGLE" => self.execute_textured_triangle(command[9..].trim()),
             "TQUAD" => self.execute_textured_quad(command[5..].trim()),
+            "TMESH" => {
+                let compiled = CompiledTexturedMesh::compile(command[5..].trim())
+                    .map_err(|error| self.with_current_line(error))?;
+                self.execute_compiled_textured_mesh(&compiled)
+            }
             "CIRCLE" => self.execute_circle(command[6..].trim(), false),
             "CIRCLER" => self.execute_circle_relative(command[7..].trim(), false),
             "FCIRCLE" => self.execute_circle(command[7..].trim(), true),
@@ -6344,7 +6394,20 @@ impl Interpreter {
             CachedCommand::Draw(compiled) => self.execute_compiled_draw(compiled.as_ref()),
             CachedCommand::Rect(compiled) => self.execute_compiled_rect(compiled.as_ref()),
             CachedCommand::Triangle(compiled) => self.execute_compiled_triangle(compiled.as_ref()),
+            CachedCommand::FlatTriangle(compiled) => {
+                self.execute_compiled_flat_triangle(compiled.as_ref())
+            }
             CachedCommand::Gouraud(compiled) => self.execute_compiled_gouraud(compiled.as_ref()),
+            CachedCommand::GouraudLine(compiled) => {
+                self.execute_compiled_gouraud_line(compiled.as_ref())
+            }
+            CachedCommand::FlatMesh(compiled) => self.execute_compiled_flat_mesh(compiled.as_ref()),
+            CachedCommand::GouraudMesh(compiled) => {
+                self.execute_compiled_gouraud_mesh(compiled.as_ref())
+            }
+            CachedCommand::MeshSettings(compiled) => {
+                self.execute_compiled_mesh_settings(compiled.as_ref())
+            }
             CachedCommand::Circle(compiled) => self.execute_compiled_circle(compiled.as_ref()),
             CachedCommand::Fill(compiled) => self.execute_compiled_fill(compiled.as_ref()),
             CachedCommand::TexturedRect(compiled) => {
@@ -6355,6 +6418,9 @@ impl Interpreter {
             }
             CachedCommand::TexturedQuad(compiled) => {
                 self.execute_compiled_textured_quad(compiled.as_ref())
+            }
+            CachedCommand::TexturedMesh(compiled) => {
+                self.execute_compiled_textured_mesh(compiled.as_ref())
             }
             CachedCommand::InlineIfGuard {
                 condition,
@@ -8415,7 +8481,7 @@ impl Interpreter {
 
         let line = match destination {
             InputDestination::Console => {
-                self.prepare_console_io();
+                self.prepare_console_io()?;
                 self.write(&prompt);
                 print!("{}", self.take_output());
                 let _ = io::stdout().flush();
@@ -8582,7 +8648,7 @@ impl Interpreter {
             return Err(self.err(ErrorCode::TypeMismatch));
         }
 
-        self.prepare_console_io();
+        self.prepare_console_io()?;
         if let Some(prompt) = prompt {
             self.write(prompt);
         }
@@ -10331,7 +10397,7 @@ impl Interpreter {
             let position = entries[entry_idx].position;
             let indexes = entries[entry_idx].positions[position].clone();
             if queue.is_empty() {
-                self.prepare_console_io();
+                self.prepare_console_io()?;
                 self.write(&self.mat_input_prompt(&name, &indexes));
                 print!("{}", self.take_output());
                 let _ = io::stdout().flush();
@@ -12929,12 +12995,13 @@ impl Interpreter {
     }
 
     fn present_graphics_window(&mut self) -> BasicResult<()> {
-        self.present_graphics_window_impl(false, ())
+        self.present_graphics_window_impl(false, false, ())
     }
 
     fn present_graphics_window_impl(
         &mut self,
         synchronized: bool,
+        bare_frame: bool,
         wait: impl profile::FrameWait,
     ) -> BasicResult<()> {
         if self.graphics_window_blocked() {
@@ -12961,6 +13028,8 @@ impl Interpreter {
             } else {
                 let presentation = if synchronized {
                     window.present_synchronized(&self.graphics, wait)
+                } else if bare_frame {
+                    window.present_bare_frame(&self.graphics)
                 } else {
                     window.present(&self.graphics)
                 };
@@ -13003,7 +13072,7 @@ impl Interpreter {
         if arg.is_empty() {
             self.graphics_window_dirty = true;
             self.record_frame_command_present_at(Instant::now());
-            self.present_graphics_window_impl(self.graphics_sync_enabled, wait)?;
+            self.present_graphics_window_impl(self.graphics_sync_enabled, true, wait)?;
             return Ok(());
         }
 
@@ -13021,7 +13090,7 @@ impl Interpreter {
 
         self.graphics_window_dirty = true;
         self.record_frame_command_present_at(frame_time);
-        self.present_graphics_window_impl(self.graphics_sync_enabled, wait)?;
+        self.present_graphics_window_impl(self.graphics_sync_enabled, false, wait)?;
         Ok(())
     }
 
@@ -13137,11 +13206,21 @@ impl Interpreter {
         let mut mouse_state = None;
         let mut wheel_events = Vec::new();
         if let Some(window) = self.graphics_window.as_mut() {
-            mouse_state = Some(window.pump_events());
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            {
+                mouse_state = Some(window.pump_events_or_present_pending()?);
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            {
+                mouse_state = Some(window.pump_events());
+            }
             if window.is_open() && window.presentation_needs_refresh() {
                 // A fullscreen transition can invalidate the native scaled
                 // image even while BASIC is waiting without executing FRAME.
                 mouse_state = Some(window.present(&self.graphics)?);
+            } else {
+                #[cfg(windows)]
+                window.present_pending_frame(false)?;
             }
             wheel_events = window.take_wheel_events();
             if !window.is_open() {
@@ -13671,16 +13750,20 @@ impl Interpreter {
 
     fn execute_triangle(&mut self, args: &str, filled: bool) -> BasicResult<()> {
         let (args, alpha) = compile_alpha_clause(args)?;
+        let parts = split_arguments(args);
+        if filled && matches!(parts.len(), 10 | 11) {
+            let compiled = CompiledFlatTriangle::compile(&parts, alpha.is_some())
+                .map_err(|error| self.with_current_line(error))?;
+            return self.execute_compiled_flat_triangle(&compiled);
+        }
         if alpha.is_some() {
             if !filled {
                 return Err(self.err(ErrorCode::ArgumentMismatch));
             }
-            let mut compiled = compile_triangle_statement(args, filled)?;
-            compiled.alpha = alpha;
+            let compiled = compile_triangle_statement(&parts, filled, alpha)?;
             return self.execute_compiled_triangle(&compiled);
         }
         self.ensure_graphics_window()?;
-        let parts = split_arguments(args);
         if !(6..=7).contains(&parts.len()) {
             return Err(self.err(ErrorCode::ArgumentMismatch));
         }
@@ -15521,15 +15604,28 @@ impl Interpreter {
             "TRECTANGLE" => compile_textured_rect_statement(trimmed[10..].trim())
                 .map(|compiled| CachedCommand::TexturedRect(Rc::new(compiled)))
                 .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
-            "TRIANGLE" => compile_triangle_statement(trimmed[8..].trim(), false)
-                .map(|compiled| CachedCommand::Triangle(Rc::new(compiled)))
-                .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
-            "FTRIANGLE" => compile_triangle_statement(trimmed[9..].trim(), true)
-                .map(|compiled| CachedCommand::Triangle(Rc::new(compiled)))
-                .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
+            keyword @ ("TRIANGLE" | "FTRIANGLE") => {
+                compile_triangle_command(trimmed[keyword.len()..].trim(), keyword == "FTRIANGLE")
+                    .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed)))
+            }
             "GTRIANGLE" => CompiledGouraud::compile(trimmed[9..].trim())
                 .map(|compiled| CachedCommand::Gouraud(Rc::new(compiled)))
                 .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
+            "GLINE" => CompiledGouraudLine::compile(trimmed[5..].trim())
+                .map(|compiled| CachedCommand::GouraudLine(Rc::new(compiled)))
+                .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
+            "FMESH" => CompiledFlatMesh::compile(trimmed[5..].trim())
+                .map(|compiled| CachedCommand::FlatMesh(Rc::new(compiled)))
+                .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
+            "GMESH" => CompiledGouraudMesh::compile(trimmed[5..].trim())
+                .map(|compiled| CachedCommand::GouraudMesh(Rc::new(compiled)))
+                .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
+            keyword @ ("MESHPOSE" | "MESHCAMERA" | "MESHLIGHT") => CompiledMeshSettings::compile(
+                MeshSettingsKind::from_keyword(keyword),
+                trimmed[keyword.len()..].trim(),
+            )
+            .map(|compiled| CachedCommand::MeshSettings(Rc::new(compiled)))
+            .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
             "CIRCLE" => compile_circle_statement(trimmed[6..].trim(), false, false)
                 .map(|compiled| CachedCommand::Circle(Rc::new(compiled)))
                 .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
@@ -15550,6 +15646,9 @@ impl Interpreter {
                 .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
             "TQUAD" => compile_textured_quad_statement(trimmed[5..].trim())
                 .map(|compiled| CachedCommand::TexturedQuad(Rc::new(compiled)))
+                .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
+            "TMESH" => CompiledTexturedMesh::compile(trimmed[5..].trim())
+                .map(|compiled| CachedCommand::TexturedMesh(Rc::new(compiled)))
                 .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
             "LET" => self
                 .compile_cached_assignment(trimmed[3..].trim())
@@ -15850,8 +15949,11 @@ impl Interpreter {
         out
     }
 
-    fn prepare_console_io(&mut self) {
+    fn prepare_console_io(&mut self) -> BasicResult<()> {
         if let Some(window) = self.graphics_window.as_mut() {
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+            // Terminal reads block the event pump.
+            window.present_pending_frame(true)?;
             window.suspend_pointer_confinement_for_console();
         }
         // Terminal input must remain reachable when the graphics window has
@@ -15866,6 +15968,7 @@ impl Interpreter {
             focus_console_window(self.graphics_window.as_mut());
         }
         self.prepare_debug_console_io();
+        Ok(())
     }
 
     fn prepare_debug_console_io(&mut self) {
@@ -24256,12 +24359,25 @@ fn compile_number_expression(source: &str) -> BasicResult<CompiledNumberExpr> {
     Ok(CompiledNumberExpr { expr, fast })
 }
 
-fn compile_triangle_statement(source: &str, filled: bool) -> BasicResult<CompiledTriangle> {
+fn compile_triangle_command(source: &str, filled: bool) -> BasicResult<CachedCommand> {
     let (source, alpha) = compile_alpha_clause(source)?;
+    let args = split_arguments(source);
+    if filled && matches!(args.len(), 10 | 11) {
+        let compiled = CompiledFlatTriangle::compile(&args, alpha.is_some())?;
+        return Ok(CachedCommand::FlatTriangle(Rc::new(compiled)));
+    }
+    let compiled = compile_triangle_statement(&args, filled, alpha)?;
+    Ok(CachedCommand::Triangle(Rc::new(compiled)))
+}
+
+fn compile_triangle_statement(
+    args: &[String],
+    filled: bool,
+    alpha: Option<CompiledNumberExpr>,
+) -> BasicResult<CompiledTriangle> {
     if !filled && alpha.is_some() {
         return Err(BasicError::new(ErrorCode::ArgumentMismatch));
     }
-    let args = split_arguments(source);
     if !(6..=7).contains(&args.len()) || args.iter().any(|arg| arg.trim().is_empty()) {
         return Err(BasicError::new(ErrorCode::ArgumentMismatch));
     }

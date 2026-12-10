@@ -1,5 +1,5 @@
 100 REM LIQUID - Water enters from below. Click after filling to make ripples.
-110 SCREEN : MODE 960 : SMALLFONT TRANSPARENT : MAT BASE 0
+110 MODE 960 : SCREEN : SMALLFONT TRANSPARENT : MAT BASE 0
 120 N=20 : Side=192 : DX=Side/N : DT=1/120 : Gravity=730
 125 MeshScale=4 : MeshN=MeshScale*N : MeshDX=DX/MeshScale
 128 ShadeX=0.021*MeshScale : ShadeZ=0.012*MeshScale

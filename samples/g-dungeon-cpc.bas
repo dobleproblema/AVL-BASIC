@@ -2,7 +2,7 @@
 20 ' Find the key, open the gate and reach the escape portal.
 30 ' W/S or UP/DOWN walks; LEFT/RIGHT turns; A/D strafes; SPACE runs; E opens the gate.
 40 ' V resolution; U fullscreen; J window; M map; Q quality; F VSYNC; R restart; B music; N mute; ESC exit.
-50 SCREEN : ScreenMode=960 : MODE ScreenMode : SCREEN FULL OFF : MOUSE OFF : RAD : PAPER 0 : CLG : MAT BASE 0
+50 ScreenMode=960 : MODE ScreenMode : SCREEN : SCREEN FULL OFF : MOUSE OFF : RAD : PAPER 0 : CLG : MAT BASE 0
 60 N=19 : Quality=2 : SyncEnabled=1 : SCREEN SYNC ON : MapOn=0 : Radius=0.18
 70 Far=18 : Nt=12 : No=14
 80 DIM W(N-1,N-1),Seen(N-1,N-1),Light(N-1,N-1),Rows$(N-1)

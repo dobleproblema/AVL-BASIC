@@ -1,5 +1,5 @@
 100 REM Koch snowflake.
-110 DEG : SCREEN : MODE 640
+110 DEG : MODE 640 : SCREEN
 120 P=4 : L=5   '(1, 117), (2, 41), (3, 13), (4, 5)
 130 S$="F++F++F"  'Initial sequence
 140 FOR N=1 TO P  'Iterative L-system expansion

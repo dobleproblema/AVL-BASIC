@@ -21,6 +21,7 @@ from release_build import ReleaseBinary, copy_release_binary, file_sha256
 
 
 TARGET = "aarch64-apple-darwin"
+MINIMUM_MACOS_VERSION = 12
 MACOS_BUILD_VERSION = 0x32
 CODE_SIGNATURE = 0x1D
 DYLIB_LOAD_COMMANDS = {0xC, 0x80000018, 0x8000001F, 0x20, 0x80000023}
@@ -233,6 +234,8 @@ def build_package(binary: Path, receipt: Path | None = None) -> Path:
         raise ValueError("Expected a release executable file")
     version = language_version()
     minimum = deployment_target(binary)
+    if int(minimum.split(".", 1)[0]) < MINIMUM_MACOS_VERSION:
+        raise ValueError(f"Expected a deployment target of macOS {MINIMUM_MACOS_VERSION}.0 or later, found {minimum}")
     digest = file_sha256(binary)
     if receipt is None:
         adjacent_receipt = binary.with_name(binary.name + ".build.json")

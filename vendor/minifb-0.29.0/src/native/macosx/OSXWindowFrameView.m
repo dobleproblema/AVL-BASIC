@@ -347,16 +347,6 @@ static SharedData* attached_shared_data(NSView* view) {
     return window ? window->shared_data : NULL;
 }
 
-- (void)scrollWheel:(NSEvent *)event {
-    SharedData* data = attached_shared_data(self);
-    if (data) {
-        data->scroll_x = [event deltaX];
-        data->scroll_y = [event deltaY];
-    }
-}
-
-///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-
 - (BOOL)canBecomeKeyView {
     return YES;
 }

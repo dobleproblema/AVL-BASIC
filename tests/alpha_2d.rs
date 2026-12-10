@@ -362,12 +362,13 @@ fn malformed_out_of_range_and_nonfinite_opacity_never_draw() {
 }
 
 #[test]
-fn alpha_on_depth_textures_and_gouraud_is_rejected_without_mutating_pixels_or_depth() {
+fn alpha_on_depth_primitives_is_rejected_without_mutating_pixels_or_depth() {
     let forms = [
         "TTRIANGLE T$,D,10,10,.5,0,0,110,10,1,1,0,10,110,.25,0,1",
         "TTRIANGLE T$,D,10,10,.5,0,0,255,128,0,110,10,1,1,0,255,128,0,10,110,.25,0,1,255,128,0",
         "TQUAD T$,D,10,10,.5,0,0,110,10,1,1,0,110,110,1,1,1,10,110,.25,0,1",
         "TQUAD T$,D,10,10,.5,0,0,255,128,0,110,10,1,1,0,255,128,0,110,110,1,1,1,255,128,0,10,110,.25,0,1,255,128,0",
+        "FTRIANGLE D,10,10,.5,110,10,1,10,110,.25,RGB(255,128,0)",
         "GTRIANGLE D,10,10,.5,255,0,0,110,10,1,0,255,0,10,110,.25,0,0,255",
     ];
     for form in forms {

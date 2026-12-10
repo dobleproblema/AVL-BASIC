@@ -14,7 +14,7 @@ mod emulation;
 mod platform;
 
 #[cfg(target_os = "macos")]
-pub(super) use platform::focus;
+pub(super) use platform::{can_present, focus, refresh_interval};
 
 #[derive(Default)]
 pub(super) struct FullscreenController {

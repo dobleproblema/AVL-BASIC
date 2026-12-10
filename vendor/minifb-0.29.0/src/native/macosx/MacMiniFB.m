@@ -590,14 +590,15 @@ void mfb_poll_app_events(void) {
 }
 
 static int generic_update(OSXWindow* win) {
-    if (win->shared_data) {
-        win->shared_data->scroll_x = 0.0f;
-        win->shared_data->scroll_y = 0.0f;
-    }
-
     int state = update_events();
 
     if (win->shared_data) {
+        // Include events dispatched by the app-only pump since the last update.
+        win->shared_data->scroll_x = win->pending_scroll_x;
+        win->shared_data->scroll_y = win->pending_scroll_y;
+        win->pending_scroll_x = 0.0f;
+        win->pending_scroll_y = 0.0f;
+
         MTKView* view = (MTKView*)win->metal_view;
         NSRect bounds = view.bounds;
         NSPoint pointer = [view convertPoint:[win mouseLocationOutsideOfEventStream] fromView:nil];

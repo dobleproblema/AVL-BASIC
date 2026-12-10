@@ -1,6 +1,6 @@
 100 REM Colorful smoke curls from three moving sources.
 110 REM SPACE pauses; Q changes quality; B toggles smoothing; R resets; H toggles HUD; ESC exits.
-120 SCREEN : MODE 640 : RAD : PAPER 0 : CLG : MAT BASE 0
+120 MODE 640 : SCREEN : RAD : PAPER 0 : CLG : MAT BASE 0
 200 LEVEL=4 : ITER=8 : VORT=1 : SMOOTH=1 : HUD=1 : FROZEN=0 : CAP=60
 210 DYE=24 : FADE=0.38 : VDRAG=0.06 : EPS=8
 215 SIMHZ=20 : DT=1/SIMHZ : MAXLAG=2*DT

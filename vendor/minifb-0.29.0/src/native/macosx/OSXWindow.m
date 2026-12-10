@@ -166,12 +166,23 @@
 
 - (void)sendEvent:(NSEvent *)event {
     // AppKit can rebuild the view hierarchy when switching the window style.
-    // Capture button state here so it does not depend on the frame view
+    // Capture pointer input here so it does not depend on the frame view
     // remaining in the mouse responder chain after that transition.
     if (shared_data && event.window == self) {
         int button = -1;
         bool pressed = false;
         switch (event.type) {
+            case NSEventTypeScrollWheel: {
+                NSView* view = (NSView*)metal_view;
+                NSPoint point = [view convertPoint:event.locationInWindow fromView:nil];
+                if (view.window == self && NSMouseInRect(point, view.bounds, view.isFlipped)) {
+                    // Convert precise trackpad deltas to approximate wheel steps.
+                    CGFloat scroll_scale = event.hasPreciseScrollingDeltas ? 0.1 : 1.0;
+                    pending_scroll_x += event.scrollingDeltaX * scroll_scale;
+                    pending_scroll_y += event.scrollingDeltaY * scroll_scale;
+                }
+                break;
+            }
             case NSEventTypeLeftMouseDown: pressed = true; button = 0; break;
             case NSEventTypeLeftMouseUp: button = 0; break;
             case NSEventTypeRightMouseDown: pressed = true; button = 2; break;
