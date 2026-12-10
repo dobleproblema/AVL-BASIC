@@ -1,9 +1,15 @@
 # AVL BASIC
 
-<p align="center">
-  <a href="samples/g-furniture-room.bas"><img src="samples/showcase/g-furniture-room.png" alt="A furnished room rendered with textured meshes and a movable camera" width="48%"></a>
-  <a href="samples/g-utah-teapot.bas"><img src="samples/showcase/g-utah-teapot.png" alt="The Utah Teapot rendered with Gouraud shading in AVL BASIC" width="48%"></a>
-</p>
+<table align="center">
+<tr>
+  <td width="50%"><a href="samples/g-furniture-room.bas"><img src="samples/showcase/g-furniture-room.png" alt="A furnished room rendered with textured meshes and a movable camera" width="350"></a></td>
+  <td width="50%"><a href="samples/g-utah-teapot.bas"><img src="samples/showcase/g-utah-teapot.png" alt="The Utah Teapot rendered with Gouraud shading in AVL BASIC" width="350"></a></td>
+</tr>
+<tr>
+  <td width="50%"><a href="samples/g-dustline.bas"><img src="samples/showcase/g-dustline.png" alt="Dustline racing on a banked dirt circuit" width="350"></a></td>
+  <td width="50%"><a href="samples/g-raytracer.bas"><img src="samples/showcase/g-raytracer.png" alt="RayTracer rendering reflective and refractive spheres over a checkerboard floor" width="350"></a></td>
+</tr>
+</table>
 
 AVL BASIC is a native Rust implementation of a classic-style BASIC system with
 line-numbered programs, immediate mode, an integrated full-screen editor and
@@ -178,10 +184,6 @@ debugging.
 </p>
 
 ## See What AVL BASIC Can Do
-
-The hero above already shows Dustline, ray tracer, and Arkanoid.
-Here are nine more complete BASIC programs running in the native interpreter,
-not mockups or engine screenshots:
 
 <table>
 <tr>
