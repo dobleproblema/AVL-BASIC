@@ -24,8 +24,10 @@ The [KayKit cabinet sample](../g-kaykit-cabinet.bas) shows a generated library i
 80 MESHLIGHT -2,2,2,.4,1,.1
 90 PAPER 0 : CLG OFFSCREEN : MAT D=0
 100 IF TEX$="" THEN GMESH D,V,F SCENE ELSE TMESH TEX$,D,V,F,UV SCENE
-110 FRAME : PAUSE 3 : SCREEN CLOSE : END
+110 FRAME : PAUSE 3000 : SCREEN CLOSE : END
 ```
+
+The example shows the model for three seconds. `PAUSE` takes milliseconds.
 
 `Modelo.FNPartes()` gives the number of parts, numbered from 1. Load a
 part once into its own arrays with `Cargar` and keep its texture string
