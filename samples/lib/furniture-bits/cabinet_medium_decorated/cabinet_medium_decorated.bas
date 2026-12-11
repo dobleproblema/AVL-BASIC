@@ -1,22 +1,22 @@
 10 REM Generated from cabinet_medium_decorated.obj by obj_to_data.py.
-20 REM Cargar fills XYZ, normals and RGB in V, triangle indices in F and texel coordinates in UV.
-30 DEF FNPartes()=1
-40 DEF FNLineaDatos(Parte)
-50 IF Parte<>INT(Parte) OR Parte<1 OR Parte>FNPartes() THEN ERROR 5
-60 FNLineaDatos=1000+Parte-1
+20 REM LoadMesh fills XYZ, normals and RGB in V, triangle indices in F and texel coordinates in UV.
+30 DEF FNPartCount()=1
+40 DEF FNDataLine(Part)
+50 IF Part<>INT(Part) OR Part<1 OR Part>FNPartCount() THEN ERROR 5
+60 FNDataLine=1000+Part-1
 70 FNEND
-80 DEF FNTextura$(Parte)
-90 LOCAL Ruta$,Imagen$
-100 RESTORE FNLineaDatos(Parte)
-110 READ Ruta$
-120 IF Ruta$<>"" THEN BLOAD Ruta$,Imagen$
-130 FNTextura$=Imagen$
+80 DEF FNTexture$(Part)
+90 LOCAL TexturePath$,Image$
+100 RESTORE FNDataLine(Part)
+110 READ TexturePath$
+120 IF TexturePath$<>"" THEN BLOAD TexturePath$,Image$
+130 FNTexture$=Image$
 140 FNEND
-150 DEF SUB Cargar(Parte,V,F,UV)
-160 LOCAL Ruta$,Inicio,NV,NF,I,J
-170 RESTORE FNLineaDatos(Parte)
-180 READ Ruta$,Inicio
-190 RESTORE Inicio
+150 DEF SUB LoadMesh(Part,V,F,UV)
+160 LOCAL TexturePath$,DataStart,NV,NF,I,J
+170 RESTORE FNDataLine(Part)
+180 READ TexturePath$,DataStart
+190 RESTORE DataStart
 200 READ NV,NF
 210 REDIM V(NV-1,8),F(NF-1,2)
 220 FOR I=0 TO NV-1
@@ -25,7 +25,7 @@
 250 FOR I=0 TO NF-1
 260 READ F(I,0),F(I,1),F(I,2)
 270 NEXT I
-280 IF Ruta$="" THEN REDIM UV(0,0,1) : EXIT SUB
+280 IF TexturePath$="" THEN REDIM UV(0,0,1) : EXIT SUB
 290 REDIM UV(NF-1,2,1)
 300 FOR I=0 TO NF-1 : FOR J=0 TO 2
 310 READ UV(I,J,0),UV(I,J,1)

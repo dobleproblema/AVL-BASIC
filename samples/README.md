@@ -1,11 +1,11 @@
 # AVL BASIC sample gallery
 
-Explore the built-in 3D engine in the first two demos. The **161 runnable
+Explore the built-in 3D engine in the first two demos. The **162 runnable
 programs** also include games, numerical algorithms, interactive explorers,
 and focused teaching examples.
 
 The 23 visual highlights below are followed by the complete
-161-program catalog. On GitHub, select any image or program name
+162-program catalog. On GitHub, select any image or program name
 to inspect its BASIC source.
 
 See the [historical examples](historical/README.md) for earlier implementations
@@ -215,11 +215,15 @@ and their current counterparts.
 <tr>
 <td width="50%" valign="top">
   <a id="highlight-g-kaykit-cabinet"></a>
-  <a href="g-kaykit-cabinet.bas"><img src="showcase/g-kaykit-cabinet.png" alt="Textured KayKit decorated cabinet running in AVL BASIC" width="100%"></a><br>
-  <strong>23. KayKit Decorated Cabinet</strong><br>
-  Import the decorated cabinet used in Room from a BASIC library that supplies its mesh DATA and loads its separate PNG texture. The display shows measured FPS. T toggles the texture, the mouse moves the light, SPACE pauses rotation, and ESC exits.<br>
-  <sub><strong>Shows:</strong> IMPORT · DATA · TMESH · SCENE · depth buffer · MOUSE · FRAME</sub><br>
-  <code>RUN "/samples/g-kaykit-cabinet.bas"</code>
+  <strong><a href="g-kaykit-cabinet.bas">23. KayKit Decorated Cabinet</a></strong><br>
+  Import the cabinet used in Room from a BASIC library that supplies its mesh DATA and loads its separate PNG texture. Edit <code>FOC</code> and <code>CAMZ</code> to compare zooming with moving the camera. Change <code>LIGHTX</code>, <code>LIGHTY</code> and <code>LIGHTZ</code> to move the light, or <code>RY</code> to rotate the model in degrees.<br>
+  <sub><strong>Shows:</strong> IMPORT · DATA · TMESH · SCENE · MESHCAMERA · MESHLIGHT · MESHPOSE</sub><br>
+  <code>RUN "/samples/g-kaykit-cabinet.bas"</code><br><br>
+  <a id="highlight-g-kaykit-cabinet2"></a>
+  <strong><a href="g-kaykit-cabinet2.bas">Animated version</a></strong><br>
+  <a href="g-kaykit-cabinet2.bas"><img src="showcase/g-kaykit-cabinet.png" alt="The animated KayKit cabinet with its controls and FPS display" width="100%"></a><br>
+  Move the mouse to move the light. T toggles the texture, SPACE pauses rotation, and ESC exits. The display shows measured FPS.<br>
+  <code>RUN "/samples/g-kaykit-cabinet2.bas"</code>
 </td>
 <td width="50%"></td>
 </tr>
@@ -275,7 +279,7 @@ Every image above was captured from the real Rust runtime.
 - **Save and recover data:** `f-scores.bas` → `f-text.bas` → `f-records.bas`.
 - **Reuse routines across programs.** Run [`rule30.bas`](rule30.bas) for a text pattern, then [`g-cellular-automata.bas`](g-cellular-automata.bas) for an interactive comparison of Rules 30 and 90. Both import [`lib/automata.bas`](lib/automata.bas). `Automata.FNCell(L,C,R,RuleNo)` computes one cell, and `CALL Automata.NextGeneration(Cells,RuleNo)` updates the caller's whole array.
 
-## Full catalog — 161 programs
+## Full catalog — 162 programs
 
 The catalog separates polished pieces from small, purposeful probes. That
 makes the latter easier to find without pretending every test is a headline
@@ -320,7 +324,7 @@ demo.
 | <a id="sample-g-maze"></a>[`g-maze.bas`](g-maze.bas) [★](#highlight-g-maze) | A fresh maze appears with its solution stitched through it in a dashed path. | DFS/Prim, bit masks, path reconstruction |
 | <a id="sample-g-random"></a>[`g-random.bas`](g-random.bas) | Random walk runs until it reaches the border. | RND, DRAW, boundary detection |
 
-### 3D, lighting, and texture mapping (26)
+### 3D, lighting, and texture mapping (25)
 
 | Sample | What it demonstrates | Techniques |
 |---|---|---|
@@ -337,7 +341,8 @@ demo.
 | <a id="sample-g-cube"></a><a id="sample-g-cube3"></a>[`g-cube3.bas`](g-cube3.bas) | A solid rotating cube uses one mesh from DATA and FMESH SCENE. [Original with DRAW and FILL](historical/g-cube3-original.bas) · [Later FTRIANGLE version](historical/g-cube.bas). | FMESH, SCENE, DATA, depth buffer |
 | <a id="sample-g-cube-mesh"></a>[`g-cube-mesh.bas`](g-cube-mesh.bas) | One cube from DATA shows flat color (1), Gouraud shading (2) and texture mapping (3). A line and a flat triangle pass through the cube using shared depth. L toggles the line and T toggles the triangle. Move the mouse to move the light, press SPACE to pause rotation or ESC to exit. | FMESH, GMESH, TMESH, SCENE, DATA, GLINE, FTRIANGLE, shared depth buffer, MOUSE |
 | <a id="sample-g-utah-teapot"></a>[`g-utah-teapot.bas`](g-utah-teapot.bas) [★](#highlight-g-utah-teapot) | Martin Newell's Utah Teapot in Frank Crow's 1987 version, loaded from DATA. Press 1 for flat shading, 2 for Gouraud, L for the line and T for the triangle. Move the mouse to move the light, press SPACE to pause rotation or ESC to exit. | FMESH, GMESH, SCENE, DATA, GLINE, FTRIANGLE, shared depth buffer, MOUSE |
-| <a id="sample-g-kaykit-cabinet"></a>[`g-kaykit-cabinet.bas`](g-kaykit-cabinet.bas) [★](#highlight-g-kaykit-cabinet) | Import the decorated cabinet used in Room from a BASIC library that supplies its mesh DATA and loads its separate PNG texture. The display shows measured FPS. T toggles the texture, the mouse moves the light, SPACE pauses rotation, and ESC exits. | IMPORT, DATA, TMESH, SCENE, depth buffer, MOUSE, FRAME |
+| <a id="sample-g-kaykit-cabinet"></a>[`g-kaykit-cabinet.bas`](g-kaykit-cabinet.bas) [★](#highlight-g-kaykit-cabinet) | Import the decorated cabinet used in Room with its mesh DATA and separate PNG texture. Edit the camera, light and model rotation, then run it again to see the effect. | IMPORT, DATA, TMESH, SCENE, MESHCAMERA, MESHLIGHT, MESHPOSE |
+| <a id="sample-g-kaykit-cabinet2"></a>[`g-kaykit-cabinet2.bas`](g-kaykit-cabinet2.bas) | The same cabinet rotates with measured FPS on screen. Move the mouse to move the light. T toggles the texture, SPACE pauses rotation, and ESC exits. [Screenshot](#highlight-g-kaykit-cabinet2). | TMESH, GMESH, SCENE, MOUSE, FRAME |
 | <a id="sample-g-furniture-room"></a>[`g-furniture-room.bas`](g-furniture-room.bas) [★](#highlight-g-furniture-room) | Walk through a furnished room with WASD and look around with the arrow keys. The scene loads eight textured furniture models with IMPORT and draws them with a shared depth buffer and a point light. The display shows measured FPS. Vertical sync starts on. V toggles it, and F toggles the 60 FPS cap. | IMPORT, DATA, FMESH, TMESH, SCENE, MESHPOSE, MESHCAMERA, MESHLIGHT, KEYDOWN, shared depth buffer |
 | <a id="sample-g-cube-tquad"></a>[`g-cube-tquad.bas`](g-cube-tquad.bas) | Eight vertices defined in DATA and six native perspective-correct TQUAD faces form a spinning textured cube with depth testing. | 3D projection, DATA, perspective correction, depth buffer, TQUAD |
 | <a id="sample-g-cube-transparent"></a>[`g-cube-transparent.bas`](g-cube-transparent.bas) | Six perspective-correct grille faces rotate over a four-corner Gouraud background; transparent texels reveal farther faces and background colors through a shared depth buffer. | TQUAD, color-key transparency, SPRITE$, perspective correction, GTRIANGLE, RGB interpolation, shared depth buffer |

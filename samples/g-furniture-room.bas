@@ -15,12 +15,12 @@
 75 DIM TableV(0,0),TableF(0,0),TableUV(0,0,0),RugV(0,0),RugF(0,0),RugUV(0,0,0)
 80 DIM LampV(0,0),LampF(0,0),LampUV(0,0,0),CabinetV(0,0),CabinetF(0,0),CabinetUV(0,0,0)
 85 DIM PictureV(0,0),PictureF(0,0),PictureUV(0,0,0),PlantV(0,0),PlantF(0,0),PlantUV(0,0,0)
-90 CALL Couch.Cargar(1,CouchV,CouchF,CouchUV) : CALL Armchair.Cargar(1,ChairV,ChairF,ChairUV)
-95 CALL LowTable.Cargar(1,TableV,TableF,TableUV) : CALL Rug.Cargar(1,RugV,RugF,RugUV)
-100 CALL Lamp.Cargar(1,LampV,LampF,LampUV) : CALL Cabinet.Cargar(1,CabinetV,CabinetF,CabinetUV)
-105 CALL Picture.Cargar(1,PictureV,PictureF,PictureUV) : CALL Cactus.Cargar(1,PlantV,PlantF,PlantUV)
+90 CALL Couch.LoadMesh(1,CouchV,CouchF,CouchUV) : CALL Armchair.LoadMesh(1,ChairV,ChairF,ChairUV)
+95 CALL LowTable.LoadMesh(1,TableV,TableF,TableUV) : CALL Rug.LoadMesh(1,RugV,RugF,RugUV)
+100 CALL Lamp.LoadMesh(1,LampV,LampF,LampUV) : CALL Cabinet.LoadMesh(1,CabinetV,CabinetF,CabinetUV)
+105 CALL Picture.LoadMesh(1,PictureV,PictureF,PictureUV) : CALL Cactus.LoadMesh(1,PlantV,PlantF,PlantUV)
 110 REM Share the Furniture Bits atlas. The edited chair and rug have their own PNGs.
-115 Atlas$=Couch.FNTEXTURA$(1) : ChairTex$=Armchair.FNTEXTURA$(1) : RugTex$=Rug.FNTEXTURA$(1)
+115 Atlas$=Couch.FNTexture$(1) : ChairTex$=Armchair.FNTexture$(1) : RugTex$=Rug.FNTexture$(1)
 120 RESTORE 3010 : MAT READ Layout
 125 GOSUB 1000
 130 MESHLIGHT -3.2,2.36,-2.5,0.61,1.5,0.22,0.85

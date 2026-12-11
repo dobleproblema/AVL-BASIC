@@ -14,11 +14,11 @@ conversion. The generated library loads its PNGs from its own directory.
 The [KayKit cabinet sample](../g-kaykit-cabinet.bas) shows a generated library in use.
 
 ```basic
-10 IMPORT "model.bas" AS Modelo
+10 IMPORT "model.bas" AS Model
 20 MODE 640 : SCREEN
 30 DIM D(WIDTH-1,HEIGHT-1),V(0,0),F(0,0),UV(0,0,0)
-40 CALL Modelo.Cargar(1,V,F,UV)
-50 TEX$=Modelo.FNTextura$(1)
+40 CALL Model.LoadMesh(1,V,F,UV)
+50 TEX$=Model.FNTexture$(1)
 60 MESHPOSE 0,0,0,0,0,0
 70 MESHCAMERA 0,0,4,0,0,0,420
 80 MESHLIGHT -2,2,2,.4,1,.1
@@ -29,12 +29,15 @@ The [KayKit cabinet sample](../g-kaykit-cabinet.bas) shows a generated library i
 
 The example shows the model for three seconds. `PAUSE` takes milliseconds.
 
-`Modelo.FNPartes()` gives the number of parts, numbered from 1. Load a
-part once into its own arrays with `Cargar` and keep its texture string
-from `FNTextura$`. An empty string identifies an untextured part. Draw all
+`Model.FNPartCount()` gives the number of parts, numbered from 1. Load a
+part once into its own arrays with `LoadMesh` and keep its texture string
+from `FNTexture$`. An empty string identifies an untextured part. Draw all
 parts with the same depth array and scene. Clear the depth array once
 per frame. Set the pose and camera to frame the model using its original
 coordinates.
+
+If you generated a library with the converter bundled with AVL BASIC 1.8.0,
+run the current converter on the original OBJ to get the English routine names.
 
 The converter accepts triangles, convex quads and simple planar polygons
 with five or more corners, including concave polygons. Quads are split along
