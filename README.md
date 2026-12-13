@@ -2,7 +2,7 @@
 
 <table align="center">
 <tr>
-  <td width="50%"><a href="samples/g-furniture-room-lights.bas"><img src="samples/showcase/g-furniture-room-lights.png" alt="Red and blue lamps cast separate shadows across a furnished 3D room" width="350"></a></td>
+  <td width="50%"><a href="samples/g-furniture-room-lights.bas"><img src="samples/showcase/g-furniture-room-lights.png" alt="Red and blue lamps cast shadows on opposite walls and on either side of the cactus on the coffee table" width="350"></a></td>
   <td width="50%"><a href="samples/g-utah-teapot.bas"><img src="samples/showcase/g-utah-teapot.png" alt="The Utah Teapot rendered with Gouraud shading in AVL BASIC" width="350"></a></td>
 </tr>
 <tr>

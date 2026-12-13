@@ -17,7 +17,7 @@ and their current counterparts.
 <tr>
 <td width="50%" valign="top">
   <a id="highlight-g-furniture-room-lights"></a>
-  <a href="g-furniture-room-lights.bas"><img src="showcase/g-furniture-room-lights.png" alt="Red and blue lamps cast separate shadows across a furnished 3D room" width="100%"></a><br>
+  <a href="g-furniture-room-lights.bas"><img src="showcase/g-furniture-room-lights.png" alt="Red and blue lamps cast shadows on opposite walls and on either side of the cactus on the coffee table" width="100%"></a><br>
   <strong>1. KayKit Room with Two Lamps</strong><br>
   Click either lamp or press 1 or 2. Hold the left mouse button on the armchair and use WASD to move it and its two shadows.<br>
   <sub>Imported models · picking · independent shadow maps</sub><br>
@@ -238,7 +238,7 @@ Every image above was captured from the real Rust runtime.
 - **From solid meshes to perspective textures.** `g-cube2.bas` uses one mesh from DATA and one depth buffer to draw two cubes with `FMESH`. `g-cube-mesh.bas` switches among flat colors, Gouraud shading and texture mapping for a single cube. In `g-cube-tquad.bas`, press T to compare one `TMESH` call with six `TQUAD` calls for the same textured cube.
 - **Load a textured mesh from a library.** [`g-kaykit-cabinet.bas`](g-kaykit-cabinet.bas) imports the same [mesh library](lib/furniture-bits/cabinet_medium_decorated/cabinet_medium_decorated.bas) as Room, loads its separate PNG texture, and draws the cabinet with `TMESH ... SCENE`. [OBJ-to-DATA guide](obj-to-data/README.md).
 - **Build a room from imported models.** [`g-furniture-room-lights.bas`](g-furniture-room-lights.bas) uses `MESHBOUNDS` to place the table on the rug and the cactus on the table. `MESHPICK` identifies the visible object under the mouse. Press Q to change the resolution of both shadow maps. Moving the armchair updates them. The [interior module](lib/furniture-room/interior.bas) builds the walls, floor, door and openwork wall decoration.
-- **See which light casts each shadow.** In [the two-lamp room](g-furniture-room-lights.bas), each light’s shadow map includes the other lamp, even when it is off. Press 1 to see the shadow on the left wall. Press 1 again, then 2, to see the long shadow on the floor. Compare the [daylight variant](g-furniture-room.bas), where L switches the single lamp on and off.
+- **See which light casts each shadow.** In [the two-lamp room](g-furniture-room-lights.bas), each light’s shadow map includes the other lamp, even when it is off. Press 1 to switch off the red lamp and see its shadow on the left wall. Press 1 again, then 2, to see the blue lamp's shadow across the picture on the right wall. Compare the [daylight variant](g-furniture-room.bas), where L switches the single lamp on and off.
 - **Interpolate colors and hide faces with depth:** `g-cube3.bas` → `g-cube-gouraud.bas`.
 - **Move a diffuse light with the mouse:** `g-cube-gouraud.bas` → `g-cube-light.bas`.
 - **Combine perspective textures, lighting, and shared depth:** `g-cube-tquad.bas` + `g-cube-light.bas` → `g-cube-textured-light.bas`; a paused cube and nearby point light expose four vertex brightness values. Move the mouse; F compares nearby/broad light, V toggles vertex markers, SPACE resumes rotation, 1/2 compare texture and lighting, T switches quads/triangles, G toggles the Gouraud fin, M animates the light, C toggles the frame-rate cap, and ESC exits. The four light samples are interpolated across two triangles; a small spot within a face needs explicit subdivision or per-pixel lighting.

@@ -109,7 +109,7 @@
 575 ON ERROR GOTO 0
 580 RETURN
 599 ResetCamera:
-600 CameraX=1.6 : CameraY=1.98 : CameraZ=3.54 : Yaw=-0.48 : Pitch=-0.26
+600 CameraX=-1.42 : CameraY=1.98 : CameraZ=3.605 : Yaw=0.244 : Pitch=-0.206
 601 IF CloseView THEN CameraX=-.70:CameraY=2.1:CameraZ=1.64:Yaw=-.14:Pitch=-.585
 602 REM If the chair now occupies the starting spot, put it back.
 603 TryX=CameraX : TryZ=CameraZ : GOSUB CheckPosition
