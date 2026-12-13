@@ -15,7 +15,7 @@ The [KayKit cabinet sample](../g-kaykit-cabinet.bas) shows a generated library i
 
 ```basic
 10 IMPORT "model.bas" AS Model
-20 MODE 640 : SCREEN
+20 MODE 640 : SCREEN : MAT BASE 0
 30 DIM D(WIDTH-1,HEIGHT-1),V(0,0),F(0,0),UV(0,0,0)
 40 CALL Model.LoadMesh(1,V,F,UV)
 50 TEX$=Model.FNTexture$(1)
@@ -39,6 +39,83 @@ coordinates.
 If you generated a library with the converter bundled with AVL BASIC 1.8.0,
 run the current converter on the original OBJ to get the English routine names.
 
+## Place a model on the floor
+
+OBJ files use the units chosen by the author. For a room measured in meters,
+this command makes a chair 95 cm tall and puts its origin at floor level in
+the middle of its footprint. Place it with `MESHPOSE X,0,Z,0,Angle,0`.
+
+```powershell
+python samples/obj-to-data/obj_to_data.py chair.obj chair.bas --center --ground --height .95 --bounds
+```
+
+By default the converter keeps the original coordinates. Each option works
+independently. `--center` aligns the X and Z midpoints with zero. `--ground`
+places the lowest Y at zero. Choose one of `--width`, `--height`, `--depth`
+or `--scale` to resize the entire model uniformly. For example, `--scale .01`
+converts centimeters to meters. All parts move together.
+
+## Find the bounds and names
+
+`--bounds` adds a small directory to the library. You can get the dimensions
+for collision checks without loading the vertices or the texture.
+
+```basic
+10 IMPORT "chair.bas" AS Chair
+20 DIM B(1,2)
+30 CALL Chair.LoadBounds(0,B)
+40 HalfWidth=(B(1,0)-B(0,0))/2
+50 HalfDepth=(B(1,2)-B(0,2))/2
+60 PRINT HalfWidth,HalfDepth
+```
+
+Part 0 in `LoadBounds` covers the entire model. Parts 1 through
+`FNPartCount()` each have their own bounds. Rows 0 and 1 hold the minimum
+and maximum X, Y, Z in model coordinates, after conversion. For a part
+already placed or rotated in the scene, use `MESHBOUNDS V,B SCENE` on its
+loaded vertices to get the world coordinates.
+
+By default faces sharing a material are combined. To keep distinct objects
+from a single OBJ, add `--split objects` or use `--split groups` for OBJ
+groups. Both include `--bounds`. Each object can have several parts when
+materials differ or some faces lack texture coordinates.
+
+```powershell
+python samples/obj-to-data/obj_to_data.py room.obj room.bas --split objects
+```
+
+```basic
+10 IMPORT "room.bas" AS Room
+20 DIM B(1,2)
+30 FOR P=1 TO Room.FNPartCount()
+40 CALL Room.LoadBounds(P,B)
+50 PRINT Room.FNObject$(P),Room.FNMaterial$(P),B(0,0),B(1,0)
+60 NEXT P
+```
+
+`FNObject$` returns the selected `o` or `g` name, or an empty string when
+absent or splitting is off. Use distinct names. Repeated names are combined,
+and a `g` line listing several groups counts as one label. A double quote in
+a name becomes an apostrophe in BASIC.
+
+## Make a lighter model for distant views
+
+Only `--lod` requires Blender. Choose a separate output file for the distant
+version. The fraction is the approximate share of triangles to keep.
+
+```powershell
+python samples/obj-to-data/obj_to_data.py chair.obj chair-far.bas --lod .5 --center --ground --height .95
+```
+
+The converter runs Blender in the background. Use `--blender "path/to/blender"`
+if the executable is outside your PATH. Blender simplifies each part separately,
+updates per-corner texture coordinates and recalculates normals. Parts with
+four triangles or fewer are kept as supplied. Sizing and alignment happen
+after simplification. Check silhouettes, seams and small details before using
+the result. Load both versions once and choose which one to draw in BASIC.
+
+## Export tips
+
 The converter accepts triangles, convex quads and simple planar polygons
 with five or more corners, including concave polygons. Quads are split along
 their first diagonal. Larger faces are split into triangles that use the
@@ -55,6 +132,9 @@ RGB colors. For JPEG, indexed PNG or other image formats, save the image as
 an 8-bit RGB PNG and update `map_Kd`, or install Pillow with
 `python -m pip install Pillow` to let the converter do it.
 
-Use opaque materials, since translucency, cutouts, reflections, bump mapping
-and texture-map options are outside this subset. The converter reports
-missing textures and uses the diffuse color for those faces.
+For leaves or fences, add `--cutout` to load textures with `BLOAD ... AS RGBA`.
+`TMESH` skips texels with alpha below 128 and draws the rest as opaque.
+With this option, indexed and grayscale PNGs also work without Pillow.
+Store the alpha in the diffuse texture. Separate opacity maps, translucency,
+reflections, bump mapping and texture-map options are outside this subset.
+The converter reports missing textures and uses the diffuse color for those faces.

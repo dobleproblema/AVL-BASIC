@@ -1009,15 +1009,30 @@ Notas rápidas (trazado)
                                       Triángulo Gouraud con buffer de profundidad.
 + GLINE D,x0,y0,q0,r0,g0,b0,x1,y1,q1,r1,g1,b1
                                       Línea Gouraud con buffer de profundidad.
++ GLINE D,x0,y0,z0,r0,g0,b0,x1,y1,z1,r1,g1,b1 SCENE
+                                      Línea Gouraud en coordenadas del modelo.
 + FMESH D,V,F,C [SCENE]                     Malla indexada con un color por cara.
 + GMESH D,V,F [SCENE]                       Malla Gouraud indexada.
 + TMESH gscr$,D,V,F,UV[,TINTE]                Malla texturada indexada ya proyectada.
 + TMESH gscr$,D,V,F,UV SCENE                 Malla texturada indexada en coordenadas del modelo.
 + MESHPOSE tx,ty,tz,rx,ry,rz[,escala]        Posición, giro y escala uniforme del modelo activo.
-+ MESHCAMERA ojox,ojoy,ojoz,objx,objy,objz,focal[,cercano]
-                                      Posición, objetivo, focal y plano cercano de la cámara.
-+ MESHLIGHT lx,ly,lz,ambiente,potencia,atenuacion[,compresion]
-                                      Luz puntual y parámetros de brillo.
++ MESHCAMERA ojox,ojoy,ojoz,objx,objy,objz,focal[,cercano[,lejano]]
+                                      Posición, objetivo, focal y planos de recorte de la cámara.
++ MESHLIGHT lx,ly,lz,ambiente,potencia,atenuacion[,compresion[,color]]
+                                      Fija la luz ambiente y la primera luz puntual.
++ MESHLIGHT ADD lx,ly,lz,potencia,atenuacion[,color]  Añade una luz puntual.
++ MESHLIGHT SUN dx,dy,dz,potencia[,color]         Añade una luz direccional.
++ MESHBOUNDS V,B [SCENE]                      Límites locales o en el mundo.
++ ok = MESHVISIBLE(B)                         Comprueba si la caja puede verse desde la cámara.
++ MESHPROJECT x,y,z,sx,sy,q                   Proyecta un punto del mundo.
++ MESHID id | MESHID OFF                      Identifica objetos para seleccionarlos.
++ id = MESHPICK(x,y)                          Consulta el identificador del objeto visible.
++ MESHFOG color,inicio,fin | MESHFOG OFF      Niebla según la profundidad.
++ MESHSHADOW SCALE factor                     Ajusta la resolución del próximo mapa de sombras.
++ MESHSHADOW MAP D[,n]                        Guarda la vista de profundidad desde una luz.
++ MESHSHADOW USE n[,intensidad[,margen]]      Asocia el mapa 1 o 2 a la última luz puntual.
++ MESHSHADOW D,opacidad[,margen] | MESHSHADOW OFF
+                                      Aplica la sombra global o libera todos los mapas.
 + TRECTANGLE gscr$,x0,y0,x1,y1[,t] [ALPHA a]
                                       Rectángulo relleno texturado (un tile completo).
 + TRECTANGLE gscr$,x0,y0,x1,y1,u0,v0,u1,v1[,t] [ALPHA a]
@@ -1084,17 +1099,17 @@ GTRIANGLE: sombreado Gouraud y profundidad
 - Se conserva `INK`. Una ejecución válida deja el cursor gráfico en el último vértice proporcionado `(x2,y2)`, en coordenadas de usuario, incluso si el triángulo queda oculto, es degenerado, está fuera de pantalla o se omite por `q<=0`.
 - Los argumentos y las dimensiones del array se validan antes de escribir el triángulo o actualizar el cursor. Un tipo o unas dimensiones de array incorrectos, o un argumento numérico no finito, producen un error sin dibujar parcialmente el triángulo.
 
-Los ejemplos ejecutables de `samples/` avanzan progresivamente: `g-cube-gouraud.bas` muestra colores interpolados y profundidad, `g-cube-light.bas` añade iluminación por vértices controlada con el ratón y `g-knot-light.bas` ilumina una malla curva generada matemáticamente. `g-shadow.bas` introduce las sombras proyectadas sobre una malla uniforme del suelo, mediante un segundo array de profundidad y visibilidad filtrada. `g-shadow-adaptive.bas` desarrolla la misma escena como ejemplo de optimización: comparte cálculos entre filas y columnas, evita consultas de sombra fuera de los límites del arco proyectado y agrupa celdas del suelo donde no puede aparecer una sombra.
+Los ejemplos ejecutables de `samples/` avanzan progresivamente: `g-cube-gouraud.bas` muestra colores interpolados y profundidad, `g-cube-light.bas` añade iluminación por vértices controlada con el ratón y `g-knot-light.bas` ilumina una malla curva generada matemáticamente. `g-shadow.bas` proyecta la sombra de un arco con `GMESH` y `MESHSHADOW`. Mueve la luz con el ratón y pulsa Q para comparar cuatro resoluciones del mapa de sombras. En `samples/historical/`, el antiguo `g-shadow.bas` calcula la sombra en BASIC sobre una cuadrícula uniforme y `g-shadow-adaptive.bas` ahorra cálculos agrupando las celdas que quedan fuera de la sombra.
 
 Ejemplo (el segundo triángulo tiene mayor `q` y cubre al primero donde se solapan)
 ```basic
-10 SCREEN : MODE 640
+10 MODE 640 : SCREEN
 20 DIM D(WIDTH-1,HEIGHT-1)
 30 PAPER 0 : CLG : MAT D=0
 40 GTRIANGLE D,120,70,.5,255,30,30,520,70,.5,30,255,30,320,350,.5,30,30,255
 50 GTRIANGLE D,180,110,1,255,220,40,460,110,1,40,220,255,320,300,1,255,40,220
 60 FRAME
-70 PAUSE 1
+70 PAUSE 1000
 80 SCREEN CLOSE : END
 ```
 
@@ -1104,21 +1119,22 @@ FTRIANGLE con color uniforme y profundidad
 
 GLINE con color Gouraud y profundidad
 
-`GLINE` recibe el array de profundidad `D` seguido de dos extremos proyectados con seis valores numéricos cada uno (`x,y,q,r,g,b`). Dibuja una línea opaca de un píxel físico de ancho. Interpola la profundidad inversa `q` a lo largo del segmento y el RGB con corrección de perspectiva. Si comparten `D`, la línea y los triángulos y mallas con profundidad pueden ocultarse entre sí.
+`GLINE` dibuja una línea opaca de un píxel físico de ancho. Interpola la profundidad inversa `q` a lo largo del segmento y el RGB con corrección de perspectiva. La línea, los triángulos y las mallas pueden ocultarse entre sí cuando comparten el array de profundidad `D`.
 
-- Las dimensiones de `D`, la definición de `q` y la comparación de profundidad siguen las reglas de `GTRIANGLE` anteriores. Si algún extremo tiene `q<=0`, se omite el segmento. Haz el recorte contra el plano cercano antes de proyectar cuando sea necesario.
+- Para extremos ya proyectados usa `x,y,q,r,g,b`. Se aplican las reglas de profundidad de `GTRIANGLE`. Si algún extremo tiene `q<=0`, se omite el segmento. El cursor se desplaza al segundo extremo incluso en ese caso.
+- Con `SCENE` usa `x,y,z,r,g,b` en coordenadas del modelo. `MESHPOSE` y `MESHCAMERA` permiten transformar, recortar y proyectar la línea. Los colores de los extremos son independientes de la iluminación. El cursor se desplaza a la proyección del segundo extremo tras el recorte en profundidad. Si toda la línea queda fuera del intervalo de profundidad de la cámara, el cursor permanece en su sitio.
 - Las coordenadas respetan `ORIGIN` y `SCALE`, y el área de dibujo activa recorta las escrituras de color y profundidad. `GLINE` ignora `MASK` y `PENWIDTH`.
-- Se conserva `INK`. Una llamada válida deja el cursor en el segundo extremo proporcionado `(x1,y1)`, en coordenadas de usuario, incluso si el segmento queda oculto, fuera del área de dibujo o se omite. La orden valida el array y que los argumentos sean finitos antes de dibujar o mover el cursor.
+- Se conserva `INK`. La orden valida el array y comprueba que los argumentos sean finitos antes de dibujar o mover el cursor.
 
 En este ejemplo el segmento pasa por detrás de la mitad izquierda del triángulo y por delante de la mitad derecha.
 
 ```basic
-10 SCREEN : MODE 640
+10 MODE 640 : SCREEN
 20 DIM D(WIDTH-1,HEIGHT-1)
 30 PAPER 0 : CLG : MAT D=0
 40 FTRIANGLE D,140,100,.5,500,100,.5,320,380,.5,RGB(35,90,160)
 50 GLINE D,70,200,.25,255,90,65,570,200,.75,255,235,140
-60 FRAME : PAUSE 2 : SCREEN CLOSE : END
+60 FRAME : PAUSE 2000 : SCREEN CLOSE : END
 ```
 
 TTRIANGLE/TQUAD: texturas en perspectiva, profundidad e iluminación por vértices
@@ -1148,24 +1164,27 @@ Mallas indexadas con profundidad compartida
 
 - `FMESH D,V,F,C` toma `x,y,q` proyectados en `V(nv-1,2)` y un color `r,g,b` por cara en `C(nf-1,2)`. Usa canales entre 0 y 255. `FMESH D,V,F,C SCENE` toma las coordenadas locales `x,y,z` de las primeras tres columnas de un array de 3, 6 o 9 columnas. Calcula la iluminación una vez en la posición media de las esquinas de cada cara. El orden de las esquinas determina la normal con la regla de la mano derecha. Usa orden antihorario visto desde fuera para orientar la normal hacia el exterior. Las dos mitades de un cuadrilátero comparten un color.
 - `GMESH D,V,F` toma `x,y,q,r,g,b` proyectados en `V(nv-1,5)` e interpola RGB con corrección de perspectiva. `GMESH D,V,F SCENE` toma `x,y,z,nx,ny,nz,r,g,b` locales en `V(nv-1,8)`. Proporciona una normal unitaria y color RGB base entre 0 y 255 por vértice. La luz activa modula el color base en cada vértice.
-- `TMESH gscr$,D,V,F,UV[,TINTE]` toma `x,y,q` proyectados en `V(nv-1,2)`. `UV(nf-1,nc-1,1)` guarda las coordenadas de texel por esquina de cara, de modo que las caras vecinas pueden usar distintas UV en una posición compartida. `TINTE(nf-1,nc-1,2)` permite especificar un multiplicador RGB por esquina. `TMESH gscr$,D,V,F,UV SCENE` toma `x,y,z` locales. Con tres columnas calcula la iluminación de la cara en su centro usando su normal geométrica, como `FMESH`. Seis columnas proporcionan una normal unitaria por vértice para iluminarlo por separado. Con nueve columnas, las tres últimas proporcionan los multiplicadores RGB. Con tres o seis columnas el multiplicador base es blanco. Ambas formas usan una textura RGB opaca e interpolan UV y RGB con corrección de perspectiva.
+- `TMESH gscr$,D,V,F,UV[,TINTE]` toma `x,y,q` proyectados en `V(nv-1,2)`. `UV(nf-1,nc-1,1)` guarda las coordenadas de texel por esquina de cara, de modo que las caras vecinas pueden usar distintas UV en una posición compartida. `TINTE(nf-1,nc-1,2)` permite especificar un multiplicador RGB por esquina. `TMESH gscr$,D,V,F,UV SCENE` toma `x,y,z` locales. Con tres columnas calcula la iluminación de la cara en su centro usando su normal geométrica, como `FMESH`. Seis columnas proporcionan una normal unitaria por vértice para iluminarlo por separado. Con nueve columnas, las tres últimas proporcionan los multiplicadores RGB. Con tres o seis columnas el multiplicador base es blanco. Ambas formas interpolan UV y RGB con corrección de perspectiva.
 
-Las formas proyectadas de `FMESH` y `GMESH` omiten cada triángulo que tenga `q<=0` en una esquina. La forma proyectada de `TMESH` omite toda la cara en ese caso. Las formas en coordenadas del modelo transforman la malla, recortan los triángulos contra el plano cercano de la cámara y proyectan el resultado. Los nuevos vértices del corte reciben el RGB o las UV interpolados cuando corresponda. Todas las formas usan el área de dibujo activa, validan la malla antes de escribir píxeles y pueden compartir `D` con los triángulos y cuadriláteros con profundidad. Borra con `CLG OFFSCREEN : MAT D=0` una vez por fotograma, dibuja la escena y preséntala con `FRAME`.
+`TMESH` acepta texturas RGB opacas y texturas RGBA con huecos. Para una verja, prueba `BLOAD "verja.png",T$ AS RGBA`. Los texels con alfa de 0 a 127 dejan intactos el color, la profundidad y el identificador de objeto. Con alfa de 128 a 255 son opacos.
+
+Las formas proyectadas de `FMESH` y `GMESH` omiten cada triángulo que tenga `q<=0` en una esquina. La forma proyectada de `TMESH` omite toda la cara en ese caso. Con `SCENE`, el motor transforma la malla y recorta los triángulos al intervalo de profundidad de la cámara antes de proyectarlos. Los nuevos vértices del corte reciben el RGB o las UV interpolados cuando corresponda. Todas las formas usan el área de dibujo activa, validan la malla antes de escribir píxeles y pueden compartir `D` con los triángulos y cuadriláteros con profundidad. Borra con `CLG OFFSCREEN : MAT D=0` una vez por fotograma, dibuja la escena y preséntala con `FRAME`.
 
 Escena activa
 
-`SCENE` al final de una orden de malla usa la pose, la cámara y la luz activas. Configura las tres antes de dibujar. Si falta alguna, el error indica la orden que hay que ejecutar. La escena persiste tras `CLG`, `FRAME` y `MODE`. Un nuevo `RUN` o `CLEAR` la reinicia.
-
-Las tres órdenes de configuración reciben expresiones numéricas separadas por comas. Cada llamada correcta reemplaza su configuración activa tras evaluar y validar los argumentos. Si se omite el último argumento, se usa su valor predeterminado en cada llamada.
+`FMESH`, `GMESH` y `TMESH` con `SCENE` requieren una pose, una cámara y una luz activas. Estos ajustes se conservan tras `CLG`, `FRAME` y `MODE`. Un nuevo `RUN` o `CLEAR` los reinicia. Cada llamada evalúa y valida los argumentos numéricos antes de cambiar un ajuste. Los argumentos omitidos toman su valor predeterminado en cada llamada.
 
 - `MESHPOSE tx,ty,tz,rx,ry,rz[,escala]` aplica una escala uniforme positiva, las rotaciones alrededor de X, Y y Z en ese orden con la regla de la mano derecha, y la traslación final. Los ángulos se interpretan con `RAD` o `DEG` al dibujar. La escala predeterminada es 1.
-- `MESHCAMERA ojox,ojoy,ojoz,objx,objy,objz,focal[,cercano]` indica dónde está la cámara y a dónde mira. La posición y el objetivo deben ser distintos. La focal en píxeles y la distancia al plano cercano deben ser positivas. La distancia cercana predeterminada es .1. La imagen se centra en `WIDTH/2,HEIGHT/2`. El eje +Y marca la vertical y se usa +Z si la cámara apunta exactamente a lo largo de Y.
-- `MESHLIGHT lx,ly,lz,ambiente,potencia,atenuacion[,compresion]` especifica una luz puntual en coordenadas del mundo. La luz ambiente, la potencia y la atenuación deben ser no negativas. El brillo difuso depende del ángulo y la distancia a la luz, y multiplica el color base o el tinte de la textura. La compresión predeterminada es 0, que la desactiva. Un valor entre 0 y 1 suaviza el brillo cuando supera ese umbral. Un valor de 1 limita el brillo a 1. Usa `MESHLIGHT 0,0,0,1,0,0` para aplicar solo luz ambiente con brillo completo.
+- `MESHCAMERA ojox,ojoy,ojoz,objx,objy,objz,focal[,cercano[,lejano]]` sitúa la cámara en el ojo y la dirige hacia otro punto, el objetivo. Al aumentar la focal en píxeles, que debe ser positiva, se reduce el campo de visión sin mover la cámara. La profundidad se mide en la dirección de la mirada. La distancia al plano cercano debe ser positiva (por defecto .1). La distancia al plano lejano debe ser mayor. Si se omite, la profundidad máxima es ilimitada. Ambos límites están incluidos. La imagen se centra en `WIDTH/2,HEIGHT/2`. El eje +Y marca la vertical y se usa +Z si la cámara apunta exactamente a lo largo de Y.
+- `MESHLIGHT lx,ly,lz,ambiente,potencia,atenuacion[,compresion[,color]]` sustituye todas las luces por una iluminación ambiente neutra y una luz puntual en la posición `lx,ly,lz` del mundo. El brillo difuso depende del ángulo con la luz y disminuye con la distancia si la atenuación es positiva. Usa `MESHLIGHT 0,0,0,1,0,0` para aplicar solo luz ambiente con brillo completo.
+- Tras `MESHLIGHT`, usa `MESHLIGHT ADD lx,ly,lz,potencia,atenuacion[,color]` para cada lámpara adicional o `MESHLIGHT SUN dx,dy,dz,potencia[,color]` para una fuente lejana. El vector debe ser distinto de cero y apuntar hacia el sol. Por ejemplo, `MESHLIGHT SUN 0,1,0,.4` ilumina por igual las superficies horizontales orientadas hacia arriba a cualquier distancia.
 
-Este ejemplo carga un triángulo desde `DATA` y lo dibuja tres veces con la misma cámara y luz.
+La luz ambiente, la potencia y la atenuación deben ser no negativas. El color de cada luz es blanco por defecto y admite un número de paleta o `RGB(...)`. La compresión actúa sobre el brillo conjunto. El valor 0 (predeterminado) la desactiva, un valor entre 0 y 1 suaviza el brillo cuando supera ese umbral y 1 limita el brillo a 1.
+
+Este ejemplo carga un triángulo desde `DATA` y lo dibuja tres veces con la misma cámara y dos luces.
 
 ```basic
-10 SCREEN : MODE 640 : RAD : MAT BASE 0
+10 MODE 640 : SCREEN : RAD : MAT BASE 0
 20 DIM D(WIDTH-1,HEIGHT-1),V(2,8),F(0,2),C(0,2),UV(0,2,1)
 30 MAT READ V,F,C : FOR I=0 TO 2 : READ UV(0,I,0),UV(0,I,1) : NEXT I
 40 INK RGB(225,186,100) : FRECTANGLE 0,0,15,15
@@ -1176,11 +1195,12 @@ Este ejemplo carga un triángulo desde `DATA` y lo dibuja tres veces con la mism
 80 MESHCAMERA 0,0,EYEZ,0,0,0,FOC,NEARZ
 85 LX=-1 : LY=2 : LZ=3 : AMBIENT=.25 : POWER=1.4 : FALLOFF=.2 : HILITE=.85
 90 MESHLIGHT LX,LY,LZ,AMBIENT,POWER,FALLOFF,HILITE
+95 MESHLIGHT ADD 3,1,1,.6,.2,RGB(150,185,255)
 100 PAPER RGB(7,10,18) : CLG OFFSCREEN : MAT D=0
 110 MESHPOSE -2,0,0,RX,RY,RZ : FMESH D,V,F,C SCENE
 120 MESHPOSE 0,0,0,RX,RY,RZ : GMESH D,V,F SCENE
 130 MESHPOSE 2,0,0,RX,RY,RZ : TMESH TEX$,D,V,F,UV SCENE
-140 FRAME : PAUSE 2 : SCREEN CLOSE : END
+140 FRAME : PAUSE 3000 : SCREEN CLOSE : END
 150 DATA -.75,-.65,0,0,0,1,255,170,135
 160 DATA .75,-.65,0,0,0,1,145,240,165
 170 DATA 0,.75,0,0,0,1,160,195,255
@@ -1189,7 +1209,93 @@ Este ejemplo carga un triángulo desde `DATA` y lo dibuja tres veces con la mism
 200 DATA 0,0,15,0,8,15
 ```
 
-`samples/g-cube-mesh.bas` carga un cubo una sola vez y permite alternar entre las tres órdenes con 1, 2 y 3. Mueve la luz con el ratón y pausa el giro con ESPACIO. Una línea `GLINE` y un triángulo plano `FTRIANGLE` atraviesan el cubo usando el mismo array de profundidad en los tres modos. Ambos aparecen al inicio. L alterna la línea y T el triángulo. Para una malla curva generada matemáticamente, `samples/g-knot-light.bas` dibuja el nudo con `GMESH D,V,F SCENE`. La versión histórica, `samples/historical/g-knot-light-original.bas`, proyecta los vértices en BASIC y permite pulsar T para comparar `GMESH` con el bucle de `GTRIANGLE`. En ambas versiones, C alterna el límite de 60 FPS.
+Límites del modelo y posiciones en pantalla
+
+`MESHBOUNDS V,B` lee las coordenadas locales XYZ de un array de vértices de 3, 6 o 9 columnas. Declara `DIM B(1,2)` para recibir los mínimos de X, Y, Z en la fila 0 y los máximos en la fila 1. `MESHBOUNDS V,B SCENE` aplica primero `MESHPOSE` a cada vértice. La caja resultante está alineada con los ejes del mundo. Para calcularla basta con la pose.
+
+`MESHVISIBLE(B)` comprueba la caja en coordenadas del mundo con la cámara y el área de dibujo activas, incluidos `ORIGIN` y `SCALE`. Devuelve 0 si las ocho esquinas quedan fuera por el mismo plano de recorte y -1 si la caja podría verse. Para un objeto fijo, calcula `B` una vez y repite la prueba al mover la cámara. Otro objeto aún podría ocultarlo. Usa `MESHPICK` después de dibujar para identificar la superficie visible en un píxel.
+
+`MESHPROJECT x,y,z,sx,sy,q` proyecta un punto del mundo usando solo `MESHCAMERA`. Las tres variables numéricas reciben las coordenadas gráficas y la profundidad inversa. Fuera del intervalo de profundidad, las tres valen cero. Aunque `q` sea positivo, el punto puede quedar fuera de pantalla u oculto tras otro objeto.
+
+Sustituye la línea 130 del ejemplo anterior por estas líneas para comprobar si el triángulo de la derecha puede verse y marcar su parte superior.
+
+```basic
+130 MESHPOSE 2,0,0,RX,RY,RZ
+132 DIM B(1,2) : MESHBOUNDS V,B SCENE
+133 IF MESHVISIBLE(B) THEN TMESH TEX$,D,V,F,UV SCENE
+134 X=(B(0,0)+B(1,0))/2 : Z=(B(0,2)+B(1,2))/2
+136 MESHPROJECT X,B(1,1)+.15,Z,SX,SY,Q
+138 IF Q>0 THEN CIRCLE SX,SY,5,RGB(255,235,130)
+```
+
+En `samples/g-cube-mesh.bas`, `MESHPROJECT` proyecta una sola vez los vértices del `FTRIANGLE` fijo. Usar `MESHPOSE 0,0,0,0,0,0` antes de `GLINE ... SCENE` mantiene fija la línea mientras gira el cubo. Ambos comparten el buffer de profundidad del cubo. L y T permiten ocultarlos o mostrarlos. Con 1, 2 y 3 se cambia de tipo de malla y con ESPACIO se pausa el giro. Mueve la luz con el ratón.
+
+Para una malla curva generada matemáticamente, `samples/g-knot-light.bas` dibuja el nudo con `GMESH D,V,F SCENE`. La versión histórica, `samples/historical/g-knot-light-original.bas`, proyecta los vértices en BASIC y permite pulsar T para comparar `GMESH` con el bucle de `GTRIANGLE`. En ambas versiones, C alterna el límite de 60 FPS.
+
+Selección de objetos y niebla
+
+- Usa `MESHID id` antes de dibujar cada objeto. Cada píxel que supera la prueba de profundidad guarda ese entero (0..4294967295). Usa `MESHID 0` para una pared que oculte otros objetos y que no se pueda seleccionar. `MESHID OFF` libera el buffer de identificadores.
+- Tras dibujar, `MESHPICK(MOUSEX,MOUSEY)` consulta el identificador del objeto visible en esas coordenadas gráficas. Devuelve 0 fuera del lienzo, en píxeles sin identificar o si se ha desactivado la selección. El texto y los demás elementos 2D superpuestos dejan intactos los identificadores.
+- Empieza cada fotograma con `CLG OFFSCREEN : MAT D=0`. `CLG` borra los colores y los identificadores del área de dibujo. `MAT D=0` borra la profundidad por separado. El identificador activo se conserva hasta que lo cambies.
+- `MESHFOG color,inicio,fin` mezcla los píxeles que superen la prueba de profundidad con un color de paleta o RGB. La mezcla crece linealmente con la profundidad `1/q`. Usa `0<=inicio<fin`. Por ejemplo, `MESHFOG RGB(150,165,190),4,12` deja despejadas las cuatro primeras unidades y a partir de 12 se ve solo el color de la niebla. `MESHFOG OFF` desactiva la niebla. `MODE` reinicia la niebla y los identificadores.
+
+Sombras de una lámpara
+
+Orienta `MESHCAMERA` desde la lámpara hacia la escena, dibuja los objetos que proyectan sombra y usa `MESHSHADOW MAP D` para guardar la cámara y una copia del buffer de profundidad. El mapa cubre una sola vista desde la lámpara. Actualízalo cuando se muevan la lámpara o esos objetos. Si solo se mueve el observador, puedes reutilizarlo.
+
+Borra el fotograma, coloca la cámara del observador y dibuja la escena. Aplica `MESHSHADOW D,opacidad[,margen]` una vez antes de añadir texto. La opacidad va de 0 a 1. Un pequeño margen de profundidad no negativo (por defecto .02) ayuda a evitar que una superficie se haga sombra a sí misma. La sombra oscurece el color final, incluida la aportación de la niebla y de las otras luces. Conserva la profundidad y los identificadores. `MESHSHADOW OFF` libera todos los mapas de sombras.
+
+En este ejemplo un cuadrado pequeño proyecta su sombra sobre otro mayor. En el centro de la imagen se detecta el identificador 7.
+
+```basic
+10 MODE 640 : SCREEN : MAT BASE 0
+20 DIM D(WIDTH-1,HEIGHT-1),V(3,2),F(0,3),C(0,2)
+30 MAT READ V,F,C : MESHLIGHT 2,2,4,.4,.85,.02
+40 MESHCAMERA 2,2,4,0,0,0,320
+50 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D
+60 MESHCAMERA 0,0,5,0,0,0,440
+70 CLG OFFSCREEN : MAT D=0
+80 MESHID 0 : MESHPOSE 0,0,0,0,0,0,2 : FMESH D,V,F,C SCENE
+90 MESHID 7 : C(0,1)=100 : GOSUB 200
+100 MESHSHADOW D,.55
+110 INK RGB(255,255,255) : LOCATE 2,2 : GPRINT "ID = ";MESHPICK(WIDTH/2,HEIGHT/2)
+120 FRAME : PAUSE 3000 : SCREEN CLOSE : END
+200 MESHPOSE 0,0,1,0,0,0,.5 : FMESH D,V,F,C SCENE : RETURN
+210 DATA -1,-1,0,1,-1,0,1,1,0,-1,1,0
+220 DATA 0,1,2,3,230,210,120
+```
+
+**Sombras independientes por luz**
+
+Para probar dos luces en el ejemplo anterior, sustituye la línea 50 por este bloque y elimina la línea 100. Donde el cuadrado bloquea la luz roja, llega la azul y viceversa. Si bloquea ambas, queda la luz ambiente.
+
+```basic
+50 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D,1
+51 MESHCAMERA -2,2,4,0,0,0,320
+52 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D,2
+53 MESHLIGHT 2,2,4,.2,1,.02,.85,RGB(255,30,30)
+54 MESHSHADOW USE 1
+55 MESHLIGHT ADD -2,2,4,1,.02,RGB(30,40,255)
+56 MESHSHADOW USE 2
+```
+
+`MESHSHADOW MAP D,n` guarda una vista por luz en el mapa 1 o 2. La posición de la cámara al guardarlo debe coincidir con la de la luz puntual. Usa `MESHSHADOW USE n` después de `MESHLIGHT` o `MESHLIGHT ADD` para que las siguientes mallas con `SCENE` atenúen solo la aportación de esa luz. La intensidad va de 0 (desvincular) a 1 (sombra completa, valor predeterminado). El margen predeterminado es .02. La luz ambiente, las demás fuentes y la niebla conservan su efecto. `MESHLIGHT SUN` no admite mapas. Al redefinir las luces con `MESHLIGHT` se eliminan las asociaciones y se conservan los mapas para reutilizarlos.
+
+**Resolución del mapa de sombras**
+
+Para que la luz roja del ejemplo anterior use un mapa con la mitad de anchura y altura, añade esta línea antes de dibujar el primer objeto desde la lámpara.
+
+```basic
+45 MESHSHADOW SCALE .5
+```
+
+El mapa de la luz azul se sigue generando a resolución completa. La pantalla, las dimensiones de `D` y el encuadre se mantienen. No hace falta ajustar la distancia focal. Un mapa más pequeño puede ahorrar tiempo si la luz o los objetos se mueven, a costa de perder detalle en el borde de la sombra.
+
+`MESHSHADOW SCALE factor` acepta una expresión numérica finita con `0 < factor <= 1`. Usa mallas con `SCENE` para dibujar desde la luz y evita mezclar en esa vista primitivas con coordenadas ya proyectadas. Cada vez que `MESHSHADOW MAP D` o `MESHSHADOW MAP D,n` guarda un mapa correctamente, la escala vuelve a 1. Para repetir la reducción, indica el factor cada vez que generes el mapa. `MESHSHADOW SCALE 1` cancela la reducción pendiente. `MESHSHADOW OFF`, `CLEAR` y `RUN` también restablecen la escala.
+
+En `samples/g-furniture-room-lights.bas`, pulsa 1 o 2 para encender o apagar la lámpara roja o la azul. Pulsa Q para cambiar la resolución de ambos mapas de sombras.
+
+En `samples/g-furniture-room.bas`, `MESHPICK` identifica el objeto bajo el puntero. Pulsa L o haz clic en la lámpara para encenderla o apagarla. G activa o desactiva la niebla y H hace lo mismo con las sombras. Pulsa Q para cambiar la resolución del mapa de sombras. Mantén pulsado el botón del ratón sobre el sillón y muévelo con WASD. El programa comprueba las colisiones con `MESHBOUNDS` y actualiza el mapa de sombras tras cada movimiento.
 
 6.4 Colores
 
@@ -2269,6 +2375,8 @@ Color & pantalla
 + XMIN | XMAX | YMIN | YMAX | BORDER  Parámetros de escala actuales
 + XPOS | YPOS | HPOS | VPOS  Coordenadas del cursor gráfico y del cursor de texto
 + TEST(x,y)  Devuelve el color del píxel en las coordenadas `(x,y)`
++ MESHVISIBLE(B)  Devuelve 0 si se puede descartar la caja y -1 si podría verse (véase 6.3).
++ MESHPICK(x,y)  Devuelve el identificador del objeto 3D visible o 0 (véase 6.3).
 + CROP$(gscr$,x,y,w,h)  Extrae un rectángulo de una cadena gráfica RGB o RGBA (véase 6.6)
 
 - `XMIN/XMAX/YMIN/YMAX/BORDER` devuelven la escala activa de la ventana gráfica.

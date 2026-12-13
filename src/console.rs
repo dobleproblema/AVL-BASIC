@@ -6595,6 +6595,21 @@ fn contextual_code_spans(chars: &[char]) -> ContextualCodeSpans {
                     .push(positions[source[..end - suffix.len()].chars().count()]);
             }
         }
+        if let Some((keyword, args)) = trimmed.split_once(char::is_whitespace) {
+            let args = args.trim_start();
+            if let Some((word, rest)) = args.split_once(char::is_whitespace) {
+                let modifier = (keyword.eq_ignore_ascii_case("MESHLIGHT")
+                    && crate::interpreter::mesh_light_modifier(args))
+                    || (keyword.eq_ignore_ascii_case("MESHSHADOW")
+                        && (word.eq_ignore_ascii_case("MAP") || word.eq_ignore_ascii_case("USE")));
+                if modifier && !rest.trim_start().starts_with(',') {
+                    let offset = start + command.trim_end().len() - args.len();
+                    spans
+                        .keywords
+                        .push(positions[source[..offset].chars().count()]);
+                }
+            }
+        }
         if let Some((prefix, suffix)) = trimmed.rsplit_once(char::is_whitespace) {
             if suffix.eq_ignore_ascii_case("SCENE")
                 && prefix
@@ -6602,12 +6617,13 @@ fn contextual_code_spans(chars: &[char]) -> ContextualCodeSpans {
                     .is_some_and(|(keyword, args)| {
                         // A name after a comma is an argument, as in mesh_arguments.
                         let args = args.trim();
-                        !args.is_empty()
-                            && !args.ends_with(',')
-                            && matches!(
-                                keyword.to_ascii_uppercase().as_str(),
-                                "FMESH" | "GMESH" | "TMESH"
-                            )
+                        match keyword.to_ascii_uppercase().as_str() {
+                            "GLINE" => crate::interpreter::can_end_expression(args),
+                            "FMESH" | "GMESH" | "TMESH" | "MESHBOUNDS" => {
+                                !args.is_empty() && !args.ends_with(',')
+                            }
+                            _ => false,
+                        }
                     })
             {
                 let offset = start + command.trim_end().len() - suffix.len();
@@ -8361,6 +8377,30 @@ mod tests {
     }
 
     #[test]
+    fn mesh_modifiers_are_only_keywords_in_context() {
+        for (command, modifier) in [
+            ("10 meshlight add -1,1,2,1,.5,RGB(255,0,0)", "add"),
+            ("meshlight sun 1,2,3,.5", "sun"),
+            ("10 IF 1 THEN meshshadow map d", "map"),
+            ("10 IF 1 THEN meshshadow use 2,.8,.02", "use"),
+        ] {
+            assert_eq!(
+                contextual_keyword_byte_offsets(command),
+                [command.find(modifier).unwrap()]
+            );
+        }
+        for command in [
+            "meshlight add * 3,0,0,1,1,1",
+            "meshlight sun ,0,0,1,1,1",
+            "meshshadow map , .5",
+            "meshshadow use , .5",
+            "10 REM meshlight sun 1,2,3,.5",
+        ] {
+            assert!(contextual_keyword_byte_offsets(command).is_empty());
+        }
+    }
+
+    #[test]
     fn scene_is_a_keyword_only_as_a_mesh_modifier() {
         let conditional = r#"10 if name$="π" then tmesh t$,d,v,f, Scene scene else gmesh d,v, Scene"#;
         assert_eq!(
@@ -8380,6 +8420,8 @@ mod tests {
             for source in [
                 "fmesh d,v,f,c scene",
                 "10 gmesh d,v,f scene",
+                "10 meshbounds v,b scene",
+                "10 gline d,1,2,3,4,5,6,7,8,9,10,11,12 scene",
                 "10 DATA scene:fmesh d,v,f,c scene 'scene",
                 conditional,
             ] {
@@ -8399,6 +8441,8 @@ mod tests {
                 "10 Scene=1:PRINT Scene",
                 "10 FMESH d,v,f, Scene",
                 "10 GMESH d,v, Scene",
+                "10 MESHBOUNDS v, Scene",
+                "10 GLINE d,1,2,3,4,5,6,7,8,9,10,11,12 + Scene",
                 "10 TMESH t$,d,v,f,uv, Scene",
                 "10 TMESH t$,d,v,f, Scene",
                 "10 MESHPOSE 0,0,0,0,0, Scene",

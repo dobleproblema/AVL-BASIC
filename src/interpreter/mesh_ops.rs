@@ -1,9 +1,18 @@
 use super::*;
 
+mod effects;
 mod model;
+mod query;
+mod receivers;
 mod settings;
+mod shadows;
+mod visibility;
 
+pub(super) use effects::CompiledMeshEffect;
+pub(super) use query::CompiledMeshQuery;
+pub(crate) use settings::mesh_light_modifier;
 pub(super) use settings::{ActiveMeshScene, CompiledMeshSettings, MeshSettingsKind};
+pub(super) use shadows::{CompiledMeshShadow, MeshShadowMap};
 
 impl MeshSettingsKind {
     pub(super) fn from_keyword(keyword: &str) -> Self {
@@ -158,17 +167,21 @@ impl TextureCorners<'_> {
     }
 }
 
-fn mesh_arguments(source: &str) -> BasicResult<(Vec<String>, bool)> {
+pub(super) fn split_scene_suffix(source: &str) -> (&str, bool) {
     let source = source.trim_end();
-    // A name after a comma is an argument, even when it is called SCENE.
-    let (source, scene) = match source.rsplit_once(char::is_whitespace) {
+    // A name after a comma or operator is still an argument, even if it is SCENE.
+    match source.rsplit_once(char::is_whitespace) {
         Some((args, suffix))
-            if suffix.eq_ignore_ascii_case("SCENE") && !args.trim_end().ends_with(',') =>
+            if suffix.eq_ignore_ascii_case("SCENE") && can_end_expression(args.trim_end()) =>
         {
             (args.trim_end(), true)
         }
         _ => (source, false),
-    };
+    }
+}
+
+fn mesh_arguments(source: &str) -> BasicResult<(Vec<String>, bool)> {
+    let (source, scene) = split_scene_suffix(source);
     let (source, alpha) = compile_alpha_clause(source)?;
     let args = split_arguments(source);
     if alpha.is_some() || args.iter().any(|a| a.trim().is_empty()) {
@@ -190,9 +203,11 @@ fn mesh_array_name(source: &str) -> BasicResult<String> {
 
 #[inline]
 fn mesh_vertex_index(value: f64, vertex_count: usize) -> BasicResult<usize> {
-    let index = value as usize;
-    if value == index as f64 && index < vertex_count {
-        Ok(index)
+    // Vertices live in a slice, so even the largest valid index
+    // fits in a signed word. The unsigned check rejects negatives too.
+    let index = value as isize;
+    if value == index as f64 && (index as usize) < vertex_count {
+        Ok(index as usize)
     } else {
         Err(BasicError::new(ErrorCode::InvalidIndex))
     }
@@ -203,7 +218,7 @@ impl Interpreter {
         &mut self,
         compiled: &CompiledFlatMesh,
     ) -> BasicResult<()> {
-        self.draw_flat_mesh(compiled)
+        self.with_scene_clip(compiled.scene, |vm| vm.draw_flat_mesh(compiled))
             .map_err(|error| self.with_current_line(error))
     }
 
@@ -219,6 +234,24 @@ impl Interpreter {
         let colors = colors.as_chunks::<3>().0;
         let prepared = if let Some(scene) = scene {
             let stride = model_stride(bounds)?;
+            if let Some(views) = scene.shadow_views(&self.graphics, &self.mesh_light_maps)? {
+                let mesh = receivers::flat(
+                    &self.graphics,
+                    &views,
+                    &scene,
+                    &faces,
+                    vertices,
+                    stride,
+                    colors,
+                )?;
+                return self.finish_mesh_draw(
+                    &compiled.depth,
+                    blocked,
+                    |graphics, depth, width, height| {
+                        mesh.draw(graphics, None, depth, width, height)
+                    },
+                );
+            }
             let points = prepare_model_vertices(vertices, stride, |vertex| {
                 scene.prepare_point(model_position(vertex))
             })?;
@@ -262,7 +295,7 @@ impl Interpreter {
         &mut self,
         compiled: &CompiledGouraudMesh,
     ) -> BasicResult<()> {
-        self.draw_gouraud_mesh(compiled)
+        self.with_scene_clip(compiled.scene, |vm| vm.draw_gouraud_mesh(compiled))
             .map_err(|error| self.with_current_line(error))
     }
 
@@ -274,6 +307,17 @@ impl Interpreter {
         let prepared = if let Some(scene) = scene {
             if !matches!(bounds, [_, 8]) {
                 return Err(BasicError::new(ErrorCode::InvalidIndex));
+            }
+            if let Some(views) = scene.shadow_views(&self.graphics, &self.mesh_light_maps)? {
+                let mesh =
+                    receivers::smooth(&self.graphics, &views, &scene, &faces, vertices, 9, None)?;
+                return self.finish_mesh_draw(
+                    &compiled.depth,
+                    blocked,
+                    |graphics, depth, width, height| {
+                        mesh.draw(graphics, None, depth, width, height)
+                    },
+                );
             }
             let vertices = prepare_model_vertices(vertices, 9, |vertex| {
                 let point = scene.prepare_point(model_position(vertex))?;
@@ -321,13 +365,21 @@ impl Interpreter {
         &mut self,
         compiled: &CompiledTexturedMesh,
     ) -> BasicResult<()> {
-        self.draw_textured_mesh(compiled)
-            .map_err(|error| self.with_current_line(error))
+        // A texture expression can rebind arrays or change scene settings.
+        let texture = self
+            .decode_texture(&compiled.texture, true)
+            .map_err(|error| self.with_current_line(error))?;
+        self.with_scene_clip(compiled.scene, |vm| {
+            vm.draw_textured_mesh(compiled, texture)
+        })
+        .map_err(|error| self.with_current_line(error))
     }
 
-    fn draw_textured_mesh(&mut self, compiled: &CompiledTexturedMesh) -> BasicResult<()> {
-        // A texture expression can REDIM or rebind one of the mesh arrays.
-        let texture = self.eval_compiled_texture(&compiled.texture)?;
+    fn draw_textured_mesh(
+        &mut self,
+        compiled: &CompiledTexturedMesh,
+        texture: CachedTexture,
+    ) -> BasicResult<()> {
         let scene = self.mesh_scene(compiled.scene)?;
         let blocked = self.begin_mesh_draw()?;
         let (bounds, positions) = self.numeric_mesh_array(&compiled.vertices)?;
@@ -355,6 +407,30 @@ impl Interpreter {
             let stride = model_stride(bounds)?;
             if uv.iter().any(|value| !value.is_finite()) {
                 return Err(BasicError::new(ErrorCode::InvalidArgument));
+            }
+            if let Some(views) = scene.shadow_views(&self.graphics, &self.mesh_light_maps)? {
+                let mesh = receivers::smooth(
+                    &self.graphics,
+                    &views,
+                    &scene,
+                    &faces,
+                    positions,
+                    stride,
+                    Some(&corners),
+                )?;
+                return self.finish_mesh_draw(
+                    &compiled.depth,
+                    blocked,
+                    |graphics, depth, width, height| {
+                        mesh.draw(
+                            graphics,
+                            Some((&texture.texture, texture.cutout)),
+                            depth,
+                            width,
+                            height,
+                        )
+                    },
+                );
             }
             let vertices = prepare_model_vertices(positions, stride, |vertex| {
                 let point = scene.prepare_point(model_position(vertex))?;
@@ -409,7 +485,12 @@ impl Interpreter {
             blocked,
             |graphics, depth, width, height| {
                 graphics.draw_prepared_perspective_texture_mesh(
-                    &texture, prepared, depth, width, height,
+                    &texture.texture,
+                    prepared,
+                    texture.cutout,
+                    depth,
+                    width,
+                    height,
                 )
             },
         )
@@ -459,17 +540,57 @@ impl Interpreter {
     }
 
     fn mesh_scene(&self, enabled: bool) -> BasicResult<Option<model::ModelScene>> {
-        enabled
-            .then(|| {
-                self.active_mesh_scene.model_scene(
-                    self.angle_degrees,
-                    [
-                        self.graphics.width as f64 / 2.0,
-                        self.graphics.height as f64 / 2.0,
-                    ],
-                )
-            })
-            .transpose()
+        if !enabled {
+            return Ok(None);
+        }
+        let missing = |message| BasicError::new(ErrorCode::InvalidArgument).with_detail(message);
+        let scene = &self.active_mesh_scene;
+        Ok(Some(model::ModelScene::new(
+            scene
+                .pose
+                .ok_or_else(|| missing("SCENE requires MESHPOSE."))?,
+            self.scaled_mesh_camera(model::Camera::new(
+                scene
+                    .camera
+                    .ok_or_else(|| missing("SCENE requires MESHCAMERA."))?,
+                self.mesh_center(),
+            )?)?,
+            scene
+                .light
+                .as_ref()
+                .ok_or_else(|| missing("SCENE requires MESHLIGHT."))?,
+            self.angle_degrees,
+        )))
+    }
+
+    fn shadow_viewport(&self) -> [usize; 4] {
+        match self.active_mesh_scene.shadow_scale {
+            Some(scale) => self.graphics.scaled_shadow_viewport(scale),
+            None => self.graphics.mesh_viewport(),
+        }
+    }
+
+    // Clip only projected scene geometry. ORIGIN, SCALE, other graphics
+    // commands and the full-size D array remain untouched, even on errors.
+    pub(super) fn with_scene_clip(
+        &mut self,
+        scene: bool,
+        draw: impl FnOnce(&mut Self) -> BasicResult<()>,
+    ) -> BasicResult<()> {
+        if !scene || self.active_mesh_scene.shadow_scale.is_none() {
+            return draw(self);
+        }
+        let saved = self.graphics.swap_depth_clip(Some(self.shadow_viewport()));
+        let result = draw(self);
+        self.graphics.swap_depth_clip(saved);
+        result
+    }
+
+    fn mesh_center(&self) -> [f64; 2] {
+        [
+            self.graphics.width as f64 / 2.0,
+            self.graphics.height as f64 / 2.0,
+        ]
     }
 }
 

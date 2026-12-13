@@ -601,6 +601,33 @@ fn value_as_expr(value: Value) -> Expr {
     }
 }
 
+impl ArrayVariables {
+    fn copy_numeric_array(&mut self, to: &str, from: &str) -> bool {
+        let (Some(&dst), Some(&src)) = (self.names.get(to), self.names.get(from)) else {
+            return false;
+        };
+        let Ok([Some(dst), Some(src)]) = self.slots.get_disjoint_mut([dst, src]) else {
+            return false;
+        };
+        if src.dims != dst.dims || !(1..=2).contains(&src.dims.len()) {
+            return false;
+        }
+        let ArrayData::Number(input) = &src.data else {
+            return false;
+        };
+        if dst.is_string() || dst.data_len() != input.len() {
+            return false;
+        }
+        dst.remember_debug_array_before();
+        let ArrayData::Number(out) = &mut dst.data else {
+            return false;
+        };
+        out.copy_from_slice(input);
+        dst.clear_debug_write();
+        true
+    }
+}
+
 impl Interpreter {
     #[inline(never)]
     pub(super) fn execute_compiled_mat_assignment(
@@ -656,6 +683,19 @@ impl Interpreter {
         target_key: Cow<'_, str>,
         expression: &CompiledMatExpr,
     ) -> BasicResult<()> {
+        // Whole numeric assignments often restore a large depth buffer.
+        // Reuse storage when the ordinary clone would replace it with an
+        // array of exactly the same shape. Aliases still resolve at runtime.
+        if let CompiledMatExpr::Name { name, .. } = expression {
+            let source_key = self.array_lookup_key(name);
+            if self
+                .arrays
+                .copy_numeric_array(target_key.as_ref(), source_key.as_ref())
+            {
+                self.return_array_for_active_function(target);
+                return Ok(());
+            }
+        }
         if expression.is_random_fill() {
             self.mat_random_fill(target_key.as_ref())?;
             self.return_array_for_active_function(target);
@@ -704,5 +744,53 @@ impl Interpreter {
                 Ok(())
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod repeated_copy_tests {
+    use super::*;
+
+    #[test]
+    fn numeric_copy_reuses_storage_and_keeps_distinct_bindings() {
+        let mut arrays = ArrayVariables::default();
+        let mut source = ArrayValue::new("A", vec![2, 2]);
+        let ArrayData::Number(input) = &mut source.data else {
+            unreachable!()
+        };
+        input[0] = -0.;
+        input[4] = f64::from_bits(0x7ff8_0000_0000_0042);
+        input[8] = 42.;
+        let mut dst = ArrayValue::new("D", vec![2, 2]);
+        dst.debug_binding_id.set(73);
+        dst.remember_debug_write("D", &[1, 1]);
+        let ArrayData::Number(out) = &dst.data else {
+            unreachable!()
+        };
+        let storage = out.as_ptr();
+        arrays.insert("D".into(), dst);
+        arrays.insert("A".into(), source);
+        arrays.insert("B".into(), ArrayValue::new("B", vec![8]));
+        arrays.insert("C$".into(), ArrayValue::new("C$", vec![2, 2]));
+        assert!(!arrays.copy_numeric_array("D", "D"));
+        assert!(!arrays.copy_numeric_array("D", "B"));
+        assert!(!arrays.copy_numeric_array("D", "C$"));
+        assert!(!arrays.copy_numeric_array("D", "MISSING"));
+        assert!(arrays.copy_numeric_array("D", "A"));
+        let dst = arrays.get("D").unwrap();
+        assert_eq!(dst.debug_binding_id.get(), 73);
+        assert!(dst.last_debug_write.is_none());
+        let ArrayData::Number(out) = &dst.data else {
+            unreachable!()
+        };
+        assert_eq!(storage, out.as_ptr());
+        let ArrayData::Number(input) = &arrays.get("A").unwrap().data else {
+            unreachable!()
+        };
+        assert_ne!(input.as_ptr(), out.as_ptr());
+        assert!(input
+            .iter()
+            .zip(out)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
     }
 }

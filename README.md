@@ -2,7 +2,7 @@
 
 <table align="center">
 <tr>
-  <td width="50%"><a href="samples/g-furniture-room.bas"><img src="samples/showcase/g-furniture-room.png" alt="A furnished room rendered with textured meshes and a movable camera" width="350"></a></td>
+  <td width="50%"><a href="samples/g-furniture-room-lights.bas"><img src="samples/showcase/g-furniture-room-lights.png" alt="Red and blue lamps cast separate shadows across a furnished 3D room" width="350"></a></td>
   <td width="50%"><a href="samples/g-utah-teapot.bas"><img src="samples/showcase/g-utah-teapot.png" alt="The Utah Teapot rendered with Gouraud shading in AVL BASIC" width="350"></a></td>
 </tr>
 <tr>
@@ -26,7 +26,8 @@ daily use, packaged distribution, and source builds.
 shading or textures. Add `SCENE` to transform, light, project and clip a model
 using the active pose, camera and light. Start with the
 [two orbiting cubes](samples/g-cube2.bas) or explore the
-[furnished room](samples/g-furniture-room.bas) with a movable camera.
+[room with two lamps](samples/g-furniture-room-lights.bas). Switch either lamp off
+and watch its shadow fall across the wall or floor.
 
 The [textured cabinet](samples/g-kaykit-cabinet.bas) loads model data with
 `IMPORT` and reads its texture separately. The included
@@ -222,9 +223,9 @@ debugging.
 </tr>
 <tr>
 <td width="33%" valign="top">
-  <a href="samples/README.md#highlight-g-shadow-adaptive"><img src="samples/showcase/g-shadow-adaptive.png" alt="An arch casts shadows across the floor under a movable light" width="100%"></a><br>
+  <a href="samples/README.md#highlight-g-shadow"><img src="samples/showcase/g-shadow.png" alt="An arch casts shadows across the floor under a movable light" width="100%"></a><br>
   <strong>Arch Shadows</strong><br>
-  Move the light with the mouse and watch the arch cast shadows across the floor.
+  Move the light with the mouse and press Q to change the resolution of the arch's shadow map.
 </td>
 <td width="33%" valign="top">
   <a href="samples/README.md#highlight-g-maze"><img src="samples/showcase/g-maze.png" alt="Generated maze and solution" width="100%"></a><br>
@@ -239,10 +240,12 @@ debugging.
 </tr>
 </table>
 
-The [furnished-room example](samples/g-furniture-room.bas) loads eight models
-with `IMPORT` and lets you walk through the scene with a first-person camera.
+The [room with two lamps](samples/g-furniture-room-lights.bas) loads eight models with
+`IMPORT`. Walk around with WASD and press 1 or 2 to toggle the red and blue
+lights. The [daylight variant](samples/g-furniture-room.bas) pairs a single
+lamp with cool daylight.
 
-**[Explore all 23 visual highlights and the complete 162-program catalog →](samples/README.md)**
+**[Explore all 23 visual highlights and the complete 163-program catalog →](samples/README.md)**
 
 ## Download
 
@@ -320,7 +323,7 @@ RUN "samples/g-old-school.bas"
 `HELP topic` gives a compact syntax and parameter reminder. Its complete
 catalog is compiled into the executable: the interpreter never needs the
 source catalog, this README, the manuals, or the sample tree at runtime. The
-162 sample programs and their visual gallery are optional companion material.
+163 sample programs and their visual gallery are optional companion material.
 
 The [Arkanoid tutorial folder](samples/tutorials/arkanoid/) contains four programs
 that take you from moving a paddle to breaking bricks. Follow the guide in
@@ -471,7 +474,7 @@ connection.
 
 - [`src/`](src/): interpreter, parser helpers, graphics, console, and window backend
 - [`tests/`](tests/): Rust unit and integration tests
-- [`samples/`](samples/): 162 BASIC programs and their browsable catalog
+- [`samples/`](samples/): 163 BASIC programs and their browsable catalog
 - [`samples/showcase/`](samples/showcase/): runtime captures of the examples
 - [`samples/assets/`](samples/assets/): image and audio assets used by examples
 - [`assets/fonts/`](assets/fonts/): editable embedded bitmap font source

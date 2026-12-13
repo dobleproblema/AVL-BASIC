@@ -82,13 +82,12 @@ impl Iterator for Rows {
     }
 }
 
+use super::workers;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 
 const BAND_ROWS: usize = 8;
 const PARALLEL_PIXELS: usize = 32_768;
 const VECTOR_PIXELS: usize = 512;
-const MAX_WORKERS: usize = 8;
 
 #[inline]
 pub(super) fn should_vectorize(width: usize, height: usize) -> bool {
@@ -118,12 +117,7 @@ pub(super) fn draw(
         return unsafe { draw_spans(target, rows, dx) };
     }
 
-    static AVAILABLE: OnceLock<usize> = OnceLock::new();
-    let available = *AVAILABLE.get_or_init(|| {
-        std::thread::available_parallelism()
-            .map_or(1, usize::from)
-            .min(MAX_WORKERS)
-    });
+    let available = workers::available();
     if available == 1 {
         // SAFETY: same clipped, exclusive buffers as above.
         return unsafe { draw_spans(target, rows, dx) };
@@ -148,9 +142,17 @@ pub(super) fn draw(
         return unsafe { draw_spans(target, spans, dx) };
     }
 
-    // SAFETY: the dispatch waits for every worker before either buffer can be
-    // used again. Each worker owns exclusive groups of y coordinates.
-    unsafe { Pool::get(available).draw(target, spans, dx, workers) }
+    let job = Job {
+        target,
+        spans,
+        dx,
+        next_band: AtomicUsize::new(0),
+        wrote: AtomicBool::new(false),
+    };
+    // SAFETY: dispatch waits for every worker before returning. Each
+    // worker exclusively claims disjoint groups of rows in Job::run.
+    workers::dispatch(workers, || job.run());
+    job.wrote.load(Ordering::Relaxed)
 }
 
 #[derive(Clone, Copy)]
@@ -172,8 +174,6 @@ struct Job {
     dx: [f64; 4],
     next_band: AtomicUsize,
     wrote: AtomicBool,
-    active: Mutex<usize>,
-    finished: Condvar,
 }
 
 impl Job {
@@ -193,88 +193,6 @@ impl Job {
         if wrote {
             self.wrote.store(true, Ordering::Relaxed);
         }
-    }
-
-    fn worker_done(&self) {
-        let mut active = self.active.lock().unwrap();
-        *active -= 1;
-        if *active == 0 {
-            self.finished.notify_one();
-        }
-    }
-
-    fn wait(&self) {
-        let active = self.active.lock().unwrap();
-        let _finished = self
-            .finished
-            .wait_while(active, |active| *active != 0)
-            .unwrap();
-    }
-}
-
-struct WorkerDone<'a>(&'a Job);
-impl Drop for WorkerDone<'_> {
-    fn drop(&mut self) {
-        self.0.worker_done();
-    }
-}
-
-struct WaitForWorkers<'a>(&'a Job);
-impl Drop for WaitForWorkers<'_> {
-    fn drop(&mut self) {
-        self.0.wait();
-    }
-}
-
-struct Pool {
-    workers: Vec<mpsc::Sender<Arc<Job>>>,
-}
-
-impl Pool {
-    fn get(available: usize) -> &'static Self {
-        static POOL: OnceLock<Pool> = OnceLock::new();
-        POOL.get_or_init(|| {
-            let workers = (1..available)
-                .filter_map(|index| {
-                    let (tx, rx) = mpsc::channel::<Arc<Job>>();
-                    std::thread::Builder::new()
-                        .name(format!("avl-gouraud-{index}"))
-                        .spawn(move || {
-                            while let Ok(job) = rx.recv() {
-                                let _done = WorkerDone(&job);
-                                job.run();
-                            }
-                        })
-                        .ok()?;
-                    Some(tx)
-                })
-                .collect();
-            Pool { workers }
-        })
-    }
-
-    // SAFETY: target points to both live, exclusive buffers and each span
-    // covers a disjoint y coordinate within their extents.
-    unsafe fn draw(&self, target: Target, spans: Vec<Span>, dx: [f64; 4], limit: usize) -> bool {
-        let workers = &self.workers[..self.workers.len().min(limit - 1)];
-        let job = Arc::new(Job {
-            target,
-            spans,
-            dx,
-            next_band: AtomicUsize::new(0),
-            wrote: AtomicBool::new(false),
-            active: Mutex::new(workers.len()),
-            finished: Condvar::new(),
-        });
-        let wait = WaitForWorkers(&job);
-        for worker in workers {
-            if worker.send(Arc::clone(&job)).is_err() {
-                job.worker_done();
-            }
-        }
-        job.run();
-        drop(wait);
-        job.wrote.load(Ordering::Relaxed)
     }
 }
 

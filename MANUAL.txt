@@ -996,15 +996,30 @@ Quick notes (plotting)
                                       Gouraud triangle with a depth buffer
 + GLINE D,x0,y0,q0,r0,g0,b0,x1,y1,q1,r1,g1,b1
                                       Gouraud line with a depth buffer
++ GLINE D,x0,y0,z0,r0,g0,b0,x1,y1,z1,r1,g1,b1 SCENE
+                                      Gouraud line in model coordinates
 + FMESH D,V,F,C [SCENE]                     Indexed mesh with one color per face
 + GMESH D,V,F [SCENE]                       Indexed Gouraud mesh
 + TMESH gscr$,D,V,F,UV[,TINT]                 Projected indexed textured mesh
 + TMESH gscr$,D,V,F,UV SCENE                 Indexed textured mesh in model coordinates
 + MESHPOSE tx,ty,tz,rx,ry,rz[,scale]         Active model position, rotation and uniform scale
-+ MESHCAMERA eyex,eyey,eyez,targetx,targety,targetz,focal[,near]
-                                      Camera position, target, focal length and near plane
-+ MESHLIGHT lx,ly,lz,ambient,power,falloff[,highlights]
-                                      Point light and brightness settings
++ MESHCAMERA eyex,eyey,eyez,targetx,targety,targetz,focal[,near[,far]]
+                                      Camera position, target, focal length and clipping planes
++ MESHLIGHT lx,ly,lz,ambient,power,falloff[,highlights[,color]]
+                                      Set ambient light and the first point light
++ MESHLIGHT ADD lx,ly,lz,power,falloff[,color]  Add a point light
++ MESHLIGHT SUN dx,dy,dz,power[,color]          Add directional light
++ MESHBOUNDS V,B [SCENE]                      Local or world bounds
++ ok = MESHVISIBLE(B)                         Test world bounds against the camera view
++ MESHPROJECT x,y,z,sx,sy,q                   Project a world point
++ MESHID id | MESHID OFF                      Tag objects for selection
++ id = MESHPICK(x,y)                          Read the visible object's ID
++ MESHFOG color,start,end | MESHFOG OFF        Depth fog
++ MESHSHADOW SCALE factor                     Set the resolution of the next shadow map
++ MESHSHADOW MAP D[,slot]                     Save the depth map from a light
++ MESHSHADOW USE slot[,strength[,bias]]       Attach map 1 or 2 to the last point light
++ MESHSHADOW D,opacity[,bias] | MESHSHADOW OFF
+                                      Apply the global shadow or release all maps
 + TRECTANGLE gscr$,x0,y0,x1,y1[,t] [ALPHA a]
                                       Textured filled rectangle (one full tile)
 + TRECTANGLE gscr$,x0,y0,x1,y1,u0,v0,u1,v1[,t] [ALPHA a]
@@ -1071,17 +1086,17 @@ GTRIANGLE: Gouraud shading and depth
 - `INK` is preserved. A valid execution sets the graphics cursor to the supplied last vertex `(x2,y2)` in user coordinates, even when the triangle is occluded, degenerate, offscreen, or skipped because of `q<=0`.
 - Arguments and array shape are validated before triangle writes or cursor updates. A wrong array type or shape, or a non-finite numeric argument, raises an error without partially drawing the triangle.
 
-The runnable examples in `samples/` build on each other: `g-cube-gouraud.bas` shows interpolated colors and depth, `g-cube-light.bas` adds mouse-controlled vertex lighting, and `g-knot-light.bas` lights a procedural curved mesh. `g-shadow.bas` introduces cast shadows on a uniform floor grid, using a second depth array and filtered visibility. `g-shadow-adaptive.bas` develops the same scene into an optimization example: it shares calculations between grid rows and columns, skips shadow queries outside the projected arch bounds, and groups floor cells where a shadow cannot fall.
+The runnable examples in `samples/` build on each other: `g-cube-gouraud.bas` shows interpolated colors and depth, `g-cube-light.bas` adds mouse-controlled vertex lighting, and `g-knot-light.bas` lights a procedural curved mesh. `g-shadow.bas` casts the shadow of an arch with `GMESH` and `MESHSHADOW`. Move the light with the mouse and press Q to compare four shadow map resolutions. In `samples/historical/`, the original `g-shadow.bas` calculates shadows in BASIC on a uniform grid and `g-shadow-adaptive.bas` saves work by grouping cells outside the shadow.
 
 Example (the second triangle has greater `q` and covers the first where they overlap)
 ```basic
-10 SCREEN : MODE 640
+10 MODE 640 : SCREEN
 20 DIM D(WIDTH-1,HEIGHT-1)
 30 PAPER 0 : CLG : MAT D=0
 40 GTRIANGLE D,120,70,.5,255,30,30,520,70,.5,30,255,30,320,350,.5,30,30,255
 50 GTRIANGLE D,180,110,1,255,220,40,460,110,1,40,220,255,320,300,1,255,40,220
 60 FRAME
-70 PAUSE 1
+70 PAUSE 1000
 80 SCREEN CLOSE : END
 ```
 
@@ -1091,21 +1106,22 @@ FTRIANGLE with a single color and depth
 
 GLINE with Gouraud color and depth
 
-`GLINE` takes the depth array `D` followed by two projected endpoints with six numeric values each (`x,y,q,r,g,b`). It draws an opaque line one physical pixel wide. Inverse depth `q` interpolates along the segment, and RGB interpolates with perspective correction. The line and the depth-buffered triangles and meshes can hide each other when they share `D`.
+`GLINE` draws an opaque line one physical pixel wide. It interpolates inverse depth `q` along the segment and RGB with perspective correction. The line, triangles and meshes can hide each other when they share the depth array `D`.
 
-- The depth array dimensions, definition of `q` and depth comparison follow the `GTRIANGLE` rules above. If either endpoint has `q<=0`, the segment is skipped. Clip against the near plane before projection as needed.
+- For projected endpoints use `x,y,q,r,g,b`. The `GTRIANGLE` depth rules apply. If either `q<=0`, the segment is skipped. The cursor moves to the supplied second endpoint even in this case.
+- With `SCENE` use `x,y,z,r,g,b` in model coordinates. `MESHPOSE` and `MESHCAMERA` transform, clip and project the line. The endpoint colors are independent of lighting. The cursor moves to the projected second endpoint after depth clipping. A line entirely outside the camera's depth range leaves the cursor unchanged.
 - Coordinates respect `ORIGIN` and `SCALE`, and the active viewport clips color and depth writes. `GLINE` ignores `MASK` and `PENWIDTH`.
-- `INK` is preserved. A valid call moves the cursor to the supplied second endpoint `(x1,y1)` in user coordinates, including when the segment is occluded, outside the viewport or skipped. The array and finite numeric arguments are validated before drawing or moving the cursor.
+- `INK` is preserved. The array and finite numeric arguments are validated before drawing or moving the cursor.
 
 In this example, the segment passes behind the left half of the triangle and in front of the right half.
 
 ```basic
-10 SCREEN : MODE 640
+10 MODE 640 : SCREEN
 20 DIM D(WIDTH-1,HEIGHT-1)
 30 PAPER 0 : CLG : MAT D=0
 40 FTRIANGLE D,140,100,.5,500,100,.5,320,380,.5,RGB(35,90,160)
 50 GLINE D,70,200,.25,255,90,65,570,200,.75,255,235,140
-60 FRAME : PAUSE 2 : SCREEN CLOSE : END
+60 FRAME : PAUSE 2000 : SCREEN CLOSE : END
 ```
 
 TTRIANGLE/TQUAD: perspective textures, depth, and vertex lighting
@@ -1135,24 +1151,27 @@ Indexed meshes with shared depth
 
 - `FMESH D,V,F,C` takes projected `x,y,q` in `V(nv-1,2)` and one color `r,g,b` per face in `C(nf-1,2)`. Use channels in 0..255. `FMESH D,V,F,C SCENE` takes local `x,y,z` in the first three columns of a 3-, 6- or 9-column vertex array. It shades once at the average position of the face's corners. Winding sets the face normal by the right-hand rule. Use counterclockwise order as seen from outside to point the normal outward. Both halves of a quad use the same color.
 - `GMESH D,V,F` takes projected `x,y,q,r,g,b` in `V(nv-1,5)` and interpolates RGB with perspective correction. `GMESH D,V,F SCENE` takes local `x,y,z,nx,ny,nz,r,g,b` in `V(nv-1,8)`. Supply a unit normal and base RGB in 0..255 per vertex. The active light modulates the base color at each vertex.
-- `TMESH gscr$,D,V,F,UV[,TINT]` takes projected `x,y,q` in `V(nv-1,2)`. `UV(nf-1,nc-1,1)` holds texel coordinates per face corner, so shared positions can use different UVs on neighboring faces. Optional `TINT(nf-1,nc-1,2)` specifies RGB multipliers per corner. `TMESH gscr$,D,V,F,UV SCENE` takes local `x,y,z`. With three columns it lights the face at its center using its geometric normal, as in `FMESH`. Six columns supply unit normals for per-vertex lighting, and nine columns also supply RGB multipliers in the last three columns. The base multiplier color is white for three or six columns. The texture is opaque RGB in either form, and UV and RGB are interpolated with perspective correction.
+- `TMESH gscr$,D,V,F,UV[,TINT]` takes projected `x,y,q` in `V(nv-1,2)`. `UV(nf-1,nc-1,1)` holds texel coordinates per face corner, so shared positions can use different UVs on neighboring faces. Optional `TINT(nf-1,nc-1,2)` specifies RGB multipliers per corner. `TMESH gscr$,D,V,F,UV SCENE` takes local `x,y,z`. With three columns it lights the face at its center using its geometric normal, as in `FMESH`. Six columns supply unit normals for per-vertex lighting, and nine columns also supply RGB multipliers in the last three columns. The base multiplier color is white for three or six columns. Both forms interpolate UV and RGB with perspective correction.
 
-Projected `FMESH` and `GMESH` omit a triangle with `q<=0` at a corner. Projected `TMESH` omits the whole face in that case. The model-space forms transform the mesh, clip the triangles at the camera's near plane and project the result. New vertices on the cut inherit interpolated RGB or UV where applicable. All forms use the active graphics viewport, validate the mesh before writing pixels and can share `D` with the depth-buffered triangle and quad commands. Clear with `CLG OFFSCREEN : MAT D=0` once per frame, draw the scene and present with `FRAME`.
+`TMESH` accepts opaque RGB textures and RGBA textures with holes. For a fence, try `BLOAD "fence.png",T$ AS RGBA`. Texels with alpha 0..127 leave color, depth and object ID untouched. Texels with alpha 128..255 are opaque.
+
+Projected `FMESH` and `GMESH` omit a triangle with `q<=0` at a corner. Projected `TMESH` omits the whole face in that case. With `SCENE`, the renderer transforms the mesh and clips its triangles to the camera's depth range before projection. New vertices on the cut inherit interpolated RGB or UV where applicable. All forms use the active graphics viewport, validate the mesh before writing pixels and can share `D` with the depth-buffered triangle and quad commands. Clear with `CLG OFFSCREEN : MAT D=0` once per frame, draw the scene and present with `FRAME`.
 
 Active scene
 
-`SCENE` at the end of a mesh command uses the active model pose, camera and light. Set all three before drawing. An incomplete scene reports which setting command is needed. The scene persists across `CLG`, `FRAME` and `MODE`. A fresh `RUN` or `CLEAR` resets it.
-
-The three setting commands take comma-separated numeric expressions. Each successful call replaces its active setting after evaluating and validating the arguments. An omitted last argument takes its default on every call.
+`FMESH`, `GMESH` and `TMESH` with `SCENE` require an active pose, camera and light. These settings survive `CLG`, `FRAME` and `MODE`. A fresh `RUN` or `CLEAR` resets them. Each call evaluates and validates its numeric arguments before changing a setting. Omitted arguments take their defaults on each call.
 
 - `MESHPOSE tx,ty,tz,rx,ry,rz[,scale]` applies a positive uniform scale, right-handed rotations around X, Y and Z in that order, then translation. Rotation values follow `RAD` or `DEG` at draw time. Scale defaults to 1.
-- `MESHCAMERA eyex,eyey,eyez,targetx,targety,targetz,focal[,near]` specifies where the camera is and where it looks. Eye and target must differ. Focal length in pixels and near distance must be positive. Near defaults to .1. The image is centered at `WIDTH/2,HEIGHT/2`. World +Y determines up, with +Z used for a camera looking exactly along Y.
-- `MESHLIGHT lx,ly,lz,ambient,power,falloff[,highlights]` specifies a point light in world coordinates. Ambient, power and falloff must be nonnegative. Diffuse brightness depends on the angle to the light and its distance, and multiplies the base color or texture tint. Highlights defaults to 0, which disables compression. A value between 0 and 1 softens brightness above that threshold. A value of 1 caps brightness at 1. Use `MESHLIGHT 0,0,0,1,0,0` for ambient-only light at full brightness.
+- `MESHCAMERA eyex,eyey,eyez,targetx,targety,targetz,focal[,near[,far]]` places the camera at the eye and aims it at a different point, the target. Increasing the positive focal length in pixels narrows the view while the eye stays fixed. Depth is measured along the viewing direction. The near distance must be positive (default .1). The far distance must exceed it and defaults to unlimited. Both boundaries are included. The image is centered at `WIDTH/2,HEIGHT/2`. World +Y determines up, with +Z used when looking directly along Y.
+- `MESHLIGHT lx,ly,lz,ambient,power,falloff[,highlights[,color]]` replaces all lights with a neutral ambient level and a point light at world position `lx,ly,lz`. Diffuse brightness depends on the angle to the light and decreases with distance for positive falloff. Use `MESHLIGHT 0,0,0,1,0,0` for full ambient light alone.
+- After `MESHLIGHT`, use `MESHLIGHT ADD lx,ly,lz,power,falloff[,color]` for each extra lamp or `MESHLIGHT SUN dx,dy,dz,power[,color]` for a distant source. The nonzero direction points toward the sun. For example, `MESHLIGHT SUN 0,1,0,.4` lights upward-facing surfaces equally at all distances.
 
-This example loads a triangle from `DATA` and draws it three times with the same camera and light.
+Ambient, power and falloff must be nonnegative. Each light color defaults to white and accepts a palette number or `RGB(...)`. The `highlights` setting acts on the combined brightness. Zero (the default) disables compression, a value between 0 and 1 softens brightness above that threshold, and 1 caps brightness at 1.
+
+This example loads a triangle from `DATA` and draws it three times with the same camera and two lights.
 
 ```basic
-10 SCREEN : MODE 640 : RAD : MAT BASE 0
+10 MODE 640 : SCREEN : RAD : MAT BASE 0
 20 DIM D(WIDTH-1,HEIGHT-1),V(2,8),F(0,2),C(0,2),UV(0,2,1)
 30 MAT READ V,F,C : FOR I=0 TO 2 : READ UV(0,I,0),UV(0,I,1) : NEXT I
 40 INK RGB(225,186,100) : FRECTANGLE 0,0,15,15
@@ -1163,11 +1182,12 @@ This example loads a triangle from `DATA` and draws it three times with the same
 80 MESHCAMERA 0,0,EYEZ,0,0,0,FOC,NEARZ
 85 LX=-1 : LY=2 : LZ=3 : AMBIENT=.25 : POWER=1.4 : FALLOFF=.2 : HILITE=.85
 90 MESHLIGHT LX,LY,LZ,AMBIENT,POWER,FALLOFF,HILITE
+95 MESHLIGHT ADD 3,1,1,.6,.2,RGB(150,185,255)
 100 PAPER RGB(7,10,18) : CLG OFFSCREEN : MAT D=0
 110 MESHPOSE -2,0,0,RX,RY,RZ : FMESH D,V,F,C SCENE
 120 MESHPOSE 0,0,0,RX,RY,RZ : GMESH D,V,F SCENE
 130 MESHPOSE 2,0,0,RX,RY,RZ : TMESH TEX$,D,V,F,UV SCENE
-140 FRAME : PAUSE 2 : SCREEN CLOSE : END
+140 FRAME : PAUSE 3000 : SCREEN CLOSE : END
 150 DATA -.75,-.65,0,0,0,1,255,170,135
 160 DATA .75,-.65,0,0,0,1,145,240,165
 170 DATA 0,.75,0,0,0,1,160,195,255
@@ -1176,7 +1196,93 @@ This example loads a triangle from `DATA` and draws it three times with the same
 200 DATA 0,0,15,0,8,15
 ```
 
-`samples/g-cube-mesh.bas` loads a cube once and switches between the three mesh commands with 1, 2 and 3. Move the light with the mouse and pause rotation with SPACE. A `GLINE` segment and a flat `FTRIANGLE` pass through the cube using the same depth array in all three modes. Both start enabled. Press L to toggle the line and T to toggle the triangle. For a procedural curved mesh, `samples/g-knot-light.bas` draws the knot with `GMESH D,V,F SCENE`. The historical version, `samples/historical/g-knot-light-original.bas`, projects the vertices in BASIC and uses T to compare `GMESH` with the `GTRIANGLE` loop. In both versions, C toggles the 60 FPS cap.
+Model bounds and screen positions
+
+`MESHBOUNDS V,B` reads local XYZ from a 3-, 6- or 9-column vertex array. Declare `DIM B(1,2)` for the minimum X, Y, Z in row 0 and the maximum in row 1. `MESHBOUNDS V,B SCENE` applies `MESHPOSE` to each vertex first. The resulting box follows the world axes and needs neither camera nor light.
+
+`MESHVISIBLE(B)` checks the world box against the active camera and viewport, including `ORIGIN` and `SCALE`. It returns 0 if all eight corners lie beyond the same clipping plane and -1 if the box might be visible. For a stationary object, compute `B` once and repeat the test as the camera moves. Another object may still hide it. Use `MESHPICK` after drawing to identify the visible surface at a pixel.
+
+`MESHPROJECT x,y,z,sx,sy,q` projects a world point using only `MESHCAMERA`. The three numeric variables receive graphics coordinates and inverse depth. All three are zero outside the depth range. Even with positive `q`, the point may be offscreen or hidden behind another object.
+
+Replace line 130 above with these lines to test the right-hand triangle and mark its top.
+
+```basic
+130 MESHPOSE 2,0,0,RX,RY,RZ
+132 DIM B(1,2) : MESHBOUNDS V,B SCENE
+133 IF MESHVISIBLE(B) THEN TMESH TEX$,D,V,F,UV SCENE
+134 X=(B(0,0)+B(1,0))/2 : Z=(B(0,2)+B(1,2))/2
+136 MESHPROJECT X,B(1,1)+.15,Z,SX,SY,Q
+138 IF Q>0 THEN CIRCLE SX,SY,5,RGB(255,235,130)
+```
+
+In `samples/g-cube-mesh.bas`, `MESHPROJECT` projects the fixed `FTRIANGLE` once. Setting `MESHPOSE 0,0,0,0,0,0` before `GLINE ... SCENE` keeps the line fixed as the cube rotates. Both share the cube's depth buffer. Press L or T to toggle them, 1, 2 or 3 to switch mesh commands, and SPACE to pause rotation. Move the light with the mouse.
+
+For a procedural curved mesh, `samples/g-knot-light.bas` draws the knot with `GMESH D,V,F SCENE`. The historical version, `samples/historical/g-knot-light-original.bas`, projects the vertices in BASIC and uses T to compare `GMESH` with the `GTRIANGLE` loop. In both versions, C toggles the 60 FPS cap.
+
+Picking objects and adding fog
+
+- Set `MESHID id` before drawing an object. Each pixel that wins the depth test records that integer (0..4294967295). Use `MESHID 0` for a wall that hides other objects but cannot be selected. `MESHID OFF` releases the ID buffer.
+- After drawing, `MESHPICK(MOUSEX,MOUSEY)` reads the visible object's ID in graphics coordinates. It returns 0 outside the canvas, on untagged pixels or when disabled. Text and other 2D overlays leave IDs unchanged.
+- Start each frame with `CLG OFFSCREEN : MAT D=0`. `CLG` clears the viewport's colors and IDs. `MAT D=0` clears depth separately. The current ID stays active until you change it.
+- `MESHFOG color,start,end` fades subsequent depth-tested pixels linearly toward a palette or RGB color as depth `1/q` increases. Use `0<=start<end`. For example, `MESHFOG RGB(150,165,190),4,12` leaves the first four units clear and shows only fog color at depth 12 and beyond. `MESHFOG OFF` disables fog. `MODE` resets fog and object IDs.
+
+Shadows from a lamp
+
+Aim `MESHCAMERA` from the lamp at the scene, draw the shadow casters and use `MESHSHADOW MAP D` to save the camera and a copy of the depth buffer. The map covers a single view from the lamp. Rebuild it when the lamp or the casters move. Moving only the viewer lets you reuse it.
+
+Clear the frame, set the viewer's camera and draw the scene. Apply `MESHSHADOW D,opacity[,bias]` once before adding text. Opacity ranges from 0 to 1. A small nonnegative depth tolerance (default .02) helps prevent surfaces from shadowing themselves. The shadow darkens the final color, including fog and light from other sources. It preserves depth and IDs. `MESHSHADOW OFF` releases all shadow maps.
+
+Here a small square casts a shadow on a larger one. The center of the image reports ID 7.
+
+```basic
+10 MODE 640 : SCREEN : MAT BASE 0
+20 DIM D(WIDTH-1,HEIGHT-1),V(3,2),F(0,3),C(0,2)
+30 MAT READ V,F,C : MESHLIGHT 2,2,4,.4,.85,.02
+40 MESHCAMERA 2,2,4,0,0,0,320
+50 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D
+60 MESHCAMERA 0,0,5,0,0,0,440
+70 CLG OFFSCREEN : MAT D=0
+80 MESHID 0 : MESHPOSE 0,0,0,0,0,0,2 : FMESH D,V,F,C SCENE
+90 MESHID 7 : C(0,1)=100 : GOSUB 200
+100 MESHSHADOW D,.55
+110 INK RGB(255,255,255) : LOCATE 2,2 : GPRINT "ID = ";MESHPICK(WIDTH/2,HEIGHT/2)
+120 FRAME : PAUSE 3000 : SCREEN CLOSE : END
+200 MESHPOSE 0,0,1,0,0,0,.5 : FMESH D,V,F,C SCENE : RETURN
+210 DATA -1,-1,0,1,-1,0,1,1,0,-1,1,0
+220 DATA 0,1,2,3,230,210,120
+```
+
+**Independent shadows for each light**
+
+To try two lights in the example above, replace line 50 with this block and delete line 100. Where the square blocks the red light, the blue light still reaches the surface and vice versa. Where it blocks both lights, only ambient light remains.
+
+```basic
+50 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D,1
+51 MESHCAMERA -2,2,4,0,0,0,320
+52 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D,2
+53 MESHLIGHT 2,2,4,.2,1,.02,.85,RGB(255,30,30)
+54 MESHSHADOW USE 1
+55 MESHLIGHT ADD -2,2,4,1,.02,RGB(30,40,255)
+56 MESHSHADOW USE 2
+```
+
+`MESHSHADOW MAP D,slot` saves one view per light in slot 1 or 2. The camera position used to save the map must match the point light's position. Use `MESHSHADOW USE slot` after `MESHLIGHT` or `MESHLIGHT ADD` to attenuate just that light on subsequent meshes drawn with `SCENE`. Strength ranges from 0 (detach) to 1 (full shadow, the default). Bias defaults to .02. Ambient light, other sources and fog retain their effects. `MESHLIGHT SUN` does not accept a map. Redefining the lights with `MESHLIGHT` clears the associations and keeps the maps for reuse.
+
+**Shadow map resolution**
+
+To halve the width and height of the red light's map in the example above, add this line before drawing the first object from the lamp's position.
+
+```basic
+45 MESHSHADOW SCALE .5
+```
+
+The blue light still uses a full-resolution map. The screen resolution, the dimensions of `D` and the field of view stay the same. Keep the original focal length. A smaller map can save time when the light or objects move, at the cost of less detail along shadow edges.
+
+`MESHSHADOW SCALE factor` accepts a finite numeric expression with `0 < factor <= 1`. Draw the light's view with `SCENE` meshes and avoid mixing in primitives with preprojected coordinates. Each successful `MESHSHADOW MAP D` or `MESHSHADOW MAP D,slot` restores the default scale of 1. Set the factor each time you rebuild a reduced map. `MESHSHADOW SCALE 1` cancels a pending reduction. `MESHSHADOW OFF`, `CLEAR` and `RUN` also reset the scale.
+
+In `samples/g-furniture-room-lights.bas`, press 1 or 2 to switch the red or blue lamp on or off. Press Q to change the resolution of both shadow maps.
+
+In `samples/g-furniture-room.bas`, `MESHPICK` identifies the object under the mouse. Click the lamp or press L to switch it on or off. G toggles fog and H toggles shadows. Press Q to change the shadow map resolution. Hold the mouse button on the armchair and use WASD to move it. The program checks for collisions with `MESHBOUNDS` and updates the shadow map after each move.
 
 6.4 Colors
 
@@ -2256,6 +2362,8 @@ Color & screen
 + XMIN | XMAX | YMIN | YMAX | BORDER  Current scale parameters
 + XPOS | YPOS | HPOS | VPOS  Graphics and text cursor coordinates
 + TEST(x,y)  Returns the pixel color at coordinates `(x,y)`
++ MESHVISIBLE(B)  Returns 0 if the camera can rule out the box, otherwise -1 (see 6.3)
++ MESHPICK(x,y)  Returns the visible 3D object's ID or 0 (see 6.3)
 + CROP$(gscr$,x,y,w,h)  Extracts a rectangle from an RGB or RGBA graphics string (see 6.6)
 
 - `XMIN/XMAX/YMIN/YMAX/BORDER` return the active scale of the graphics window.

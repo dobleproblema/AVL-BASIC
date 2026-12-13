@@ -60,11 +60,10 @@ fn compare_scanline<const MODULATE: bool, const TRANSPARENT: bool>(
         .unwrap()
     {
         let bounded_values = Graphics::perspective_values_are_bounded::<MODULATE>(&raster);
-        actual.raster_perspective_texture::<MODULATE, TRANSPARENT>(
+        Graphics::raster_perspective_texture::<MODULATE, TRANSPARENT>(
+            &mut (&mut actual, actual_depth.as_mut_slice()),
             &texture,
             raster,
-            &mut actual_depth,
-            height,
             0x000000,
         );
         expected.raster_perspective_texture_original_oracle::<MODULATE, TRANSPARENT>(
@@ -255,11 +254,10 @@ fn compare_extreme<const MODULATE: bool, const TRANSPARENT: bool>(
     // extreme reciprocal checks really execute instead of failing depth first.
     let mut actual_depth = vec![-1.0; 48 * 32];
     let mut expected_depth = actual_depth.clone();
-    actual.raster_perspective_texture::<MODULATE, TRANSPARENT>(
+    Graphics::raster_perspective_texture::<MODULATE, TRANSPARENT>(
+        &mut (&mut actual, actual_depth.as_mut_slice()),
         &texture,
         raster,
-        &mut actual_depth,
-        32,
         0,
     );
     expected.raster_perspective_texture_original_oracle::<MODULATE, TRANSPARENT>(

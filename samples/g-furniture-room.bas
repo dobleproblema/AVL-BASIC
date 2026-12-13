@@ -1,5 +1,7 @@
 10 REM Furniture Bits by Kay Lousberg, CC0.
 15 REM https://kaylousberg.itch.io/furniture-bits
+16 REM See g-furniture-room-lights.bas for two lamps with independent shadow maps.
+18 REM Q cycles the shadow map through 100%, 75%, 50% and 25%.
 20 IMPORT "lib/furniture-bits/couch_pillows/couch_pillows.bas" AS Couch
 25 IMPORT "lib/furniture-room/armchair-teal.bas" AS Armchair
 30 IMPORT "lib/furniture-bits/table_low/table_low.bas" AS LowTable
@@ -8,9 +10,12 @@
 45 IMPORT "lib/furniture-bits/cabinet_medium_decorated/cabinet_medium_decorated.bas" AS Cabinet
 50 IMPORT "lib/furniture-bits/pictureframe_large_A/pictureframe_large_A.bas" AS Picture
 55 IMPORT "lib/furniture-bits/cactus_small_A/cactus_small_A.bas" AS Cactus
+57 IMPORT "lib/furniture-room/interior.bas" AS Interior
 60 MODE 960 : SCREEN : RAD : PAPER RGB(28,32,36) : CLG : SMALLFONT TRANSPARENT
-62 SyncEnabled=0 : GOSUB 550
-65 MAT BASE 0 : DIM D(WIDTH-1,HEIGHT-1),Layout(8,6),RoomV(311,2),RoomF(77,3),RoomRGB(77,2)
+61 MOUSE ON : DIM B(1,2),CabinetBox(1,2),Bounds(6,3)
+62 SyncEnabled=0 : GOSUB ToggleSync
+65 MAT BASE 0 : DIM D(WIDTH-1,HEIGHT-1),Layout(8,4),RoomV(0,0),RoomF(0,0),RoomRGB(0,0)
+68 DIM DoorV(0,0),DoorF(0,0),DoorRGB(0,0),TileV(0,0),TileF(0,0),TileUV(0,0,0)
 70 DIM CouchV(0,0),CouchF(0,0),CouchUV(0,0,0),ChairV(0,0),ChairF(0,0),ChairUV(0,0,0)
 75 DIM TableV(0,0),TableF(0,0),TableUV(0,0,0),RugV(0,0),RugF(0,0),RugUV(0,0,0)
 80 DIM LampV(0,0),LampF(0,0),LampUV(0,0,0),CabinetV(0,0),CabinetF(0,0),CabinetUV(0,0,0)
@@ -22,61 +27,62 @@
 110 REM Share the Furniture Bits atlas. The edited chair and rug have their own PNGs.
 115 Atlas$=Couch.FNTexture$(1) : ChairTex$=Armchair.FNTexture$(1) : RugTex$=Rug.FNTexture$(1)
 120 RESTORE 3010 : MAT READ Layout
-125 GOSUB 1000
-130 MESHLIGHT -3.2,2.36,-2.5,0.61,1.5,0.22,0.85
-135 GOSUB 600 : LAST=TIME : FpsStart=LAST
+121 CALL Interior.MakeRoom(RoomV,RoomF,RoomRGB)
+122 CALL Interior.LoadDoor(DoorV,DoorF,DoorRGB)
+123 CALL Interior.LoadTile(TileV,TileF,TileUV) : Tile$=Interior.FNTile$()
+124 ChairID=2 : LampID=5 : DoorID=10
+125 GOSUB FitFurniture
+126 LampOn=1 : Shadows=1 : LampX=Layout(4,0) : LampY=2.36 : LampZ=Layout(4,2)
+128 ShadowScale=1
+130 GOSUB SetLights : GOSUB UpdateShadows : MESHID OFF
+135 GOSUB ResetCamera : LAST=TIME : FpsStart=LAST
 140 REM The focal length scales with the canvas width to keep the same field of view.
 145 Focal=WIDTH/2 : Limited=1 : FpsText$="-- FPS"
+150 Keys$="WASD MOVE  ARROWS LOOK  L LAMP  H SHADOWS  G FOG  R RESET  ESC EXIT"
+155 IF WIDTH<910 THEN Keys$="WASD  ARROWS  L LAMP  H SHADOWS  G FOG"
+156 IF WIDTH<710 THEN Keys$="WASD ARROWS L H G"
 190 REM Update the camera, draw every object with the same depth buffer, then present.
+195 MainLoop:
 200 NOW=TIME : DT=MIN(NOW-LAST,0.08) : LAST=NOW
 205 IF KEYDOWN(27) THEN SCREEN CLOSE:END
-206 SyncKey=KEYDOWN(86) : CapKey=KEYDOWN(70)
-207 SyncPressed=(SyncKey<>0 AND LastSyncKey=0)
-208 CapPressed=(CapKey<>0 AND LastCapKey=0)
-209 IF SyncPressed THEN GOSUB 550
-210 IF CapPressed THEN Limited=1-Limited
-211 IF SyncPressed OR CapPressed THEN FpsStart=TIME:FpsCount=0:FpsText$="-- FPS"
-212 LastSyncKey=SyncKey : LastCapKey=CapKey
-213 IF KEYDOWN(82) THEN GOSUB 600
-215 Yaw=Yaw+(KEYDOWN(28)-KEYDOWN(29))*1.65*DT
-220 Pitch=MAX(-0.7,MIN(0.7,Pitch+(KEYDOWN(31)-KEYDOWN(30))*1.25*DT))
-225 Walk=KEYDOWN(83)-KEYDOWN(87) : Strafe=KEYDOWN(65)-KEYDOWN(68)
-230 HeadingX=SIN(Yaw) : HeadingZ=-COS(Yaw)
-235 IF Walk<>0 OR Strafe<>0 THEN GOSUB 650
-240 LookScale=COS(Pitch)
-245 MESHCAMERA CameraX,CameraY,CameraZ,CameraX+HeadingX*LookScale,CameraY+SIN(Pitch),CameraZ+HeadingZ*LookScale,Focal,0.08
+210 GOSUB ReadControls
+220 GOSUB MoveCamera
+245 MESHCAMERA CameraX,CameraY,CameraZ,CameraX+HeadingX*LookScale,CameraY+SIN(Pitch),CameraZ+HeadingZ*LookScale,Focal,0.08,14
 250 CLG OFFSCREEN : MAT D=0
-255 GOSUB 400
-260 INK RGB(29,35,39) : FRECTANGLE 0,0,WIDTH-1,24
-265 HUDColor=RGB(217,226,223)
-270 MOVE 14,18 : LABEL "WASD MOVE  ARROWS LOOK  R RESET  ESC EXIT",HUDColor,-1
-275 SyncText$="V VSYNC OFF" : IF SyncEnabled THEN SyncText$="V VSYNC ON"
-277 CapText$="F CAP OFF" : IF Limited THEN CapText$="F CAP 60"
-280 MOVE WIDTH-280,18 : LABEL SyncText$,HUDColor,-1
-282 MOVE WIDTH-184,18 : LABEL CapText$,HUDColor,-1
-285 MOVE WIDTH-14-8*LEN(FpsText$),18 : LABEL FpsText$,HUDColor,-1
-330 IF Limited THEN FRAME 60 ELSE FRAME
-332 PresentedAt=TIME : FpsCount=FpsCount+1
-334 IF PresentedAt-FpsStart>=0.5 THEN
-335   Fps=FpsCount/(PresentedAt-FpsStart)
-336   FpsText$=TRIM$(DEC$(Fps,"####.#"))+" FPS"
-337   FpsStart=PresentedAt : FpsCount=0
-338 ENDIF
-340 GOTO 200
-400 REM Walls and floor use flat colors. The furnishings share the same depth buffer.
-410 MESHPOSE 0,0,0,0,0,0 : FMESH D,RoomV,RoomF,RoomRGB SCENE
-420 Prop=0 : GOSUB 520 : TMESH Atlas$,D,CouchV,CouchF,CouchUV SCENE
-430 Prop=1 : GOSUB 520 : TMESH ChairTex$,D,ChairV,ChairF,ChairUV SCENE
-440 Prop=2 : GOSUB 520 : TMESH Atlas$,D,TableV,TableF,TableUV SCENE
-450 Prop=3 : GOSUB 520 : TMESH RugTex$,D,RugV,RugF,RugUV SCENE
-460 Prop=4 : GOSUB 520 : TMESH Atlas$,D,LampV,LampF,LampUV SCENE
-470 Prop=5 : GOSUB 520 : TMESH Atlas$,D,CabinetV,CabinetF,CabinetUV SCENE
-480 Prop=6 : GOSUB 520 : TMESH Atlas$,D,PictureV,PictureF,PictureUV SCENE
-490 Prop=7 : GOSUB 520 : TMESH Atlas$,D,PlantV,PlantF,PlantUV SCENE
-495 Prop=8 : GOSUB 520 : TMESH Atlas$,D,PictureV,PictureF,PictureUV SCENE
+255 GOSUB DrawRoom
+256 IF LampOn AND Shadows THEN MESHSHADOW D,.26,.05
+260 GOSUB DrawHUD
+270 GOSUB PresentFrame
+280 GOTO MainLoop
+399 DrawRoom:
+400 REM Draw the whole room using one depth buffer.
+405 MESHID 0 : MESHPOSE 0,0,0,0,0,0 : FMESH D,RoomV,RoomF,RoomRGB SCENE
+410 TMESH Tile$,D,TileV,TileF,TileUV SCENE
+415 MESHID DoorID : GOSUB PlaceDoor : FMESH D,DoorV,DoorF,DoorRGB SCENE
+420 Prop=3 : GOSUB PlaceProp : TMESH RugTex$,D,RugV,RugF,RugUV SCENE
+425 Prop=6 : GOSUB PlaceProp : TMESH Atlas$,D,PictureV,PictureF,PictureUV SCENE
+430 Prop=8 : GOSUB PlaceProp : TMESH Atlas$,D,PictureV,PictureF,PictureUV SCENE
+435 GOSUB DrawCasters
+440 REM Light up the lampshade itself.
+445 IF LampOn THEN MESHLIGHT 0,0,0,.8,0,0:MESHLIGHT SUN 0,2,1,1.3,RGB(255,178,72)
+450 Prop=4 : GOSUB PlaceProp : TMESH Atlas$,D,LampV,LampF,LampUV SCENE
+452 IF LampOn THEN GOSUB SetLights
+455 RETURN
+459 DrawCasters:
+460 REM Objects that cast shadows. Draw these from the lamp and from the viewer.
+470 Prop=0 : GOSUB PlaceProp : TMESH Atlas$,D,CouchV,CouchF,CouchUV SCENE
+475 Prop=1 : GOSUB PlaceProp : TMESH ChairTex$,D,ChairV,ChairF,ChairUV SCENE
+480 Prop=2 : GOSUB PlaceProp : TMESH Atlas$,D,TableV,TableF,TableUV SCENE
+483 REM Skip the detailed cabinet when its box is completely outside the view.
+485 IF MESHVISIBLE(CabinetBox) THEN Prop=5 : GOSUB PlaceProp : TMESH Atlas$,D,CabinetV,CabinetF,CabinetUV SCENE
+490 Prop=7 : GOSUB PlaceProp : TMESH Atlas$,D,PlantV,PlantF,PlantUV SCENE
 500 RETURN
+519 PlaceProp:
 520 MESHPOSE Layout(Prop,0),Layout(Prop,1),Layout(Prop,2),0,Layout(Prop,3),0,Layout(Prop,4)
+523 REM Reserve ID 0 for the walls. Layout rows 0 to 8 get IDs 1 to 9.
+525 MESHID Prop+1
 530 RETURN
+549 ToggleSync:
 550 REM Toggle display synchronization.
 555 IF SyncEnabled THEN SCREEN SYNC OFF:SyncEnabled=0:RETURN
 560 ON ERROR RESUME NEXT
@@ -84,73 +90,151 @@
 570 SyncEnabled=(ERR=0)
 575 ON ERROR GOTO 0
 580 RETURN
-600 CameraX=2.42 : CameraY=1.58 : CameraZ=3.25 : Yaw=-0.59 : Pitch=-0.15 : RETURN
+599 ResetCamera:
+600 CameraX=2.42 : CameraY=1.58 : CameraZ=3.25 : Yaw=-0.59 : Pitch=-0.15
+602 REM If the chair now occupies the starting spot, put it back.
+603 TryX=CameraX : TryZ=CameraZ : GOSUB CheckPosition
+605 IF Blocked THEN RESTORE 3020:READ Layout(1,0),Layout(1,1),Layout(1,2):GOSUB FitFurniture:GOSUB UpdateShadows
+607 RETURN
+610 MoveCamera:
+615 Yaw=Yaw+(KEYDOWN(28)-KEYDOWN(29))*1.65*DT
+620 Pitch=MAX(-0.7,MIN(0.7,Pitch+(KEYDOWN(31)-KEYDOWN(30))*1.25*DT))
+625 Walk=KEYDOWN(83)-KEYDOWN(87) : Strafe=KEYDOWN(65)-KEYDOWN(68)
+630 HeadingX=SIN(Yaw) : HeadingZ=-COS(Yaw)
+635 IF Walk<>0 OR Strafe<>0 THEN GOSUB WalkRoom
+640 LookScale=COS(Pitch)
+645 RETURN
+649 WalkRoom:
 650 REM Move along each axis separately so the camera slides along obstacles.
 660 StepLength=2*DT/SQR(Walk*Walk+Strafe*Strafe)
 670 DX=(Walk*HeadingX-Strafe*HeadingZ)*StepLength
 680 DZ=(Walk*HeadingZ+Strafe*HeadingX)*StepLength
-690 TryX=MAX(-3.82,MIN(3.82,CameraX+DX)) : TryZ=CameraZ : GOSUB 750
+685 IF Held=ChairID THEN GOSUB MoveChair:RETURN
+690 TryX=MAX(-3.82,MIN(3.82,CameraX+DX)) : TryZ=CameraZ : GOSUB CheckPosition
 700 IF Blocked=0 THEN CameraX=TryX
-710 TryX=CameraX : TryZ=MAX(-3.22,MIN(3.62,CameraZ+DZ)) : GOSUB 750
+710 TryX=CameraX : TryZ=MAX(-3.22,MIN(3.62,CameraZ+DZ)) : GOSUB CheckPosition
 720 IF Blocked=0 THEN CameraZ=TryZ
 730 RETURN
+749 CheckPosition:
 750 Blocked=0
-760 FOR I=0 TO UBOUND(Layout,1)
-770 IF Layout(I,5)>0 AND ABS(TryX-Layout(I,0))<Layout(I,5)+0.18 AND ABS(TryZ-Layout(I,2))<Layout(I,6)+0.18 THEN Blocked=1
+760 FOR I=0 TO 6
+765   IF I=3 THEN CONTINUE
+770   IF TryX>Bounds(I,0)-.18 AND TryX<Bounds(I,1)+.18 AND TryZ>Bounds(I,2)-.18 AND TryZ<Bounds(I,3)+.18 THEN Blocked=1
 780 NEXT I
 790 RETURN
-1000 REM Floorboards and wall panels are built once as one mesh of quads.
-1010 Panel=0
-1020 FOR BoardRow=0 TO 15
-1030   PZ=-3.4+BoardRow*0.45 : OffsetX=0.65*((BoardRow MOD 3)-1)
-1040   FOR BoardCol=0 TO 3
-1050     PX=-4+BoardCol*2 : EndX=PX+2 : PY=0
-1060     IF BoardCol>0 THEN PX=PX+OffsetX
-1070     IF BoardCol<3 THEN EndX=EndX+OffsetX
-1080     UX=0 : UY=0 : UZ=0.45 : VX=EndX-PX : VY=0 : VZ=0
-1090     Tone=(BoardRow*13+BoardCol*23) MOD 21
-1100     Red=160+Tone : Green=116+Tone : Blue=82+Tone
-1110     GOSUB 1300
-1120   NEXT BoardCol
-1130 NEXT BoardRow
-1140 RESTORE 4010
-1150 FOR WallPanel=1 TO 14
-1160   READ PX,PY,PZ,UX,UY,UZ,VX,VY,VZ,Red,Green,Blue
-1170   GOSUB 1300
-1180 NEXT WallPanel
-1190 RETURN
-1300 REM Store a panel given one corner and two edges.
-1310 First=4*Panel
-1320 RoomV(First,0)=PX : RoomV(First,1)=PY : RoomV(First,2)=PZ
-1330 RoomV(First+1,0)=PX+UX : RoomV(First+1,1)=PY+UY : RoomV(First+1,2)=PZ+UZ
-1340 RoomV(First+2,0)=PX+UX+VX : RoomV(First+2,1)=PY+UY+VY : RoomV(First+2,2)=PZ+UZ+VZ
-1350 RoomV(First+3,0)=PX+VX : RoomV(First+3,1)=PY+VY : RoomV(First+3,2)=PZ+VZ
-1360 FOR Corner=0 TO 3 : RoomF(Panel,Corner)=First+Corner : NEXT Corner
-1370 RoomRGB(Panel,0)=Red : RoomRGB(Panel,1)=Green : RoomRGB(Panel,2)=Blue
-1380 Panel=Panel+1 : RETURN
-3000 REM Furniture layout: X, Y, Z, yaw, scale, collision half-width and half-depth.
-3010 DATA -1.05,0,-2.57,0,1,1.50,.80
-3020 DATA -2.80,0,1.02,1.57079632679,1,.90,.90
-3025 REM The table stands .0184 units above the floor on the rug.
-3030 DATA -1.10,.0184,-.63,0,1,1.20,.75
-3040 DATA -1.10,0,-.63,0,1.15,0,0
-3050 DATA -3.20,0,-2.50,0,1,.50,.50
-3060 DATA 2.37,0,-2.84,0,1,1.05,.50
-3070 DATA -.99,2.02,-3.39,0,.92,0,0
-3080 DATA -.80,.5184,-.63,0,1,0,0
-3090 DATA 3.99,1.92,-.42,-1.57079632679,.84,0,0
-4000 REM Walls, ceiling, skirting and door: corner, two edges, RGB.
-4010 DATA -4,0,-3.4, 8,0,0, 0,2.8,0, 127,161,152
-4020 DATA 4,0,3.8, -8,0,0, 0,2.8,0, 217,202,176
-4030 DATA -4,0,3.8, 0,0,-7.2, 0,2.8,0, 217,202,176
-4040 DATA 4,0,-3.4, 0,0,7.2, 0,2.8,0, 217,202,176
-4050 DATA -4,2.8,-3.4, 8,0,0, 0,0,7.2, 231,226,213
-4060 DATA -4,0,-3.39, 8,0,0, 0,.13,0, 205,194,176
-4070 DATA 4,0,3.79, -8,0,0, 0,.13,0, 205,194,176
-4080 DATA -3.99,0,3.8, 0,0,-7.2, 0,.13,0, 205,194,176
-4090 DATA 3.99,0,-3.4, 0,0,7.2, 0,.13,0, 205,194,176
-4100 DATA 1.50,0,3.78, -1.16,0,0, 0,2.18,0, 112,150,144
-4110 DATA 1.56,0,3.77, -.06,0,0, 0,2.18,0, 202,189,164
-4120 DATA .34,0,3.77, -.06,0,0, 0,2.18,0, 202,189,164
-4130 DATA 1.56,2.18,3.77, -1.28,0,0, 0,.06,0, 202,189,164
-4140 DATA .59,1.02,3.76, -.11,0,0, 0,.06,0, 228,172,78
+799 SetLights:
+800 REM Cool daylight and a warm point light. The first MESHLIGHT starts a new set.
+810 MESHLIGHT 0,0,0,.46,0,0,.85
+815 MESHLIGHT SUN 2,4,3,.43,RGB(165,202,255)
+820 IF LampOn THEN MESHLIGHT ADD LampX,LampY,LampZ,2,.22,RGB(255,209,146)
+830 RETURN
+849 UpdateShadows:
+850 REM Save what the lamp sees. Repeat when the lamp or a caster moves.
+855 MESHSHADOW SCALE ShadowScale
+860 MESHCAMERA LampX,LampY,LampZ,0,0,0,HEIGHT*.53,.08
+865 CLG OFFSCREEN : MAT D=0
+870 GOSUB DrawCasters
+880 MESHSHADOW MAP D
+890 RETURN
+900 ReadControls:
+905 SyncKey=KEYDOWN(86) : CapKey=KEYDOWN(70) : QualityKey=KEYDOWN(81)
+910 SyncPressed=(SyncKey<>0 AND LastSyncKey=0)
+915 CapPressed=(CapKey<>0 AND LastCapKey=0)
+916 QualityPressed=(QualityKey<>0 AND LastQualityKey=0)
+920 IF SyncPressed THEN GOSUB ToggleSync
+925 IF CapPressed THEN Limited=1-Limited
+930 IF SyncPressed OR CapPressed OR QualityPressed THEN FpsStart=TIME:FpsCount=0:FpsText$="-- FPS"
+935 LastSyncKey=SyncKey : LastCapKey=CapKey : LastQualityKey=QualityKey
+940 IF KEYDOWN(82) THEN GOSUB ResetCamera
+945 REM Pick from the last displayed frame before clearing it.
+950 Button=MOUSELEFT : LightKey=KEYDOWN(76) : ShadowKey=KEYDOWN(72) : FogKey=KEYDOWN(71)
+955 IF NOT Button THEN Held=0
+960 IF Button AND NOT WasDown AND MOUSEY>24 THEN Held=MESHPICK(MOUSEX,MOUSEY)
+965 IF (LightKey AND NOT WasLight) OR (Held=LampID AND NOT WasDown) THEN LampOn=1-LampOn:GOSUB SetLights
+970 IF Held=DoorID AND NOT WasDown THEN GOSUB ToggleDoor
+975 IF ShadowKey AND NOT WasShadow THEN Shadows=1-Shadows
+980 IF FogKey AND NOT WasFog THEN
+985   Foggy=1-Foggy
+990   IF Foggy THEN MESHFOG RGB(179,198,213),2,9 ELSE MESHFOG OFF
+995 ENDIF
+998 IF QualityPressed THEN ShadowScale=IIF(ShadowScale=.25,1,ShadowScale-.25) : GOSUB UpdateShadows
+1000 WasDown=Button : WasLight=LightKey : WasShadow=ShadowKey : WasFog=FogKey
+1005 RETURN
+1100 DrawHUD:
+1105 GOSUB ShowHint
+1110 INK RGB(29,35,39) : FRECTANGLE 0,0,WIDTH-1,24
+1115 HUDColor=RGB(217,226,223)
+1120 MOVE 14,18 : LABEL Keys$,HUDColor,-1
+1124 MOVE WIDTH-356,18 : LABEL "Q "+TRIM$(STR$(100*ShadowScale))+"%",RGB(255,230,157),-1
+1125 SyncText$="V VSYNC OFF" : IF SyncEnabled THEN SyncText$="V VSYNC ON"
+1130 CapText$="F CAP OFF" : IF Limited THEN CapText$="F CAP 60"
+1135 MOVE WIDTH-280,18 : LABEL SyncText$,HUDColor,-1
+1140 MOVE WIDTH-184,18 : LABEL CapText$,HUDColor,-1
+1145 MOVE WIDTH-14-8*LEN(FpsText$),18 : LABEL FpsText$,HUDColor,-1
+1155 RETURN
+1200 PresentFrame:
+1205 IF Limited THEN FRAME 60 ELSE FRAME
+1210 PresentedAt=TIME : FpsCount=FpsCount+1
+1215 IF PresentedAt-FpsStart>=0.5 THEN
+1220   Fps=FpsCount/(PresentedAt-FpsStart)
+1225   FpsText$=TRIM$(DEC$(Fps,"####.#"))+" FPS"
+1230   FpsStart=PresentedAt : FpsCount=0
+1235 ENDIF
+1240 RETURN
+1399 FitFurniture:
+1400 REM Fit collision boxes to the posed furniture. The rug supports the table, the table supports the cactus.
+1410 Prop=3 : GOSUB PlaceProp : MESHBOUNDS RugV,B SCENE : Layout(2,1)=B(1,1)
+1420 Prop=2 : GOSUB PlaceProp : MESHBOUNDS TableV,B SCENE : GOSUB StoreBounds : Layout(7,1)=B(1,1)
+1430 Prop=0 : GOSUB PlaceProp : MESHBOUNDS CouchV,B SCENE : GOSUB StoreBounds
+1440 Prop=1 : GOSUB PlaceProp : MESHBOUNDS ChairV,B SCENE : GOSUB StoreBounds
+1450 Prop=4 : GOSUB PlaceProp : MESHBOUNDS LampV,B SCENE : GOSUB StoreBounds
+1460 Prop=5 : GOSUB PlaceProp : MESHBOUNDS CabinetV,B SCENE : MAT CabinetBox=B : GOSUB StoreBounds
+1465 REM Slot 6 holds the door footprint. Pictures and the rug do not block movement.
+1470 GOSUB DoorBounds : RETURN
+1499 StoreBounds:
+1500 Bounds(Prop,0)=B(0,0) : Bounds(Prop,1)=B(1,0)
+1510 Bounds(Prop,2)=B(0,2) : Bounds(Prop,3)=B(1,2)
+1520 RETURN
+1549 PlaceDoor:
+1550 MESHPOSE 1.50,0,3.78,0,DoorAngle,0 : RETURN
+1559 DoorBounds:
+1560 Prop=6 : GOSUB PlaceDoor : MESHBOUNDS DoorV,B SCENE : GOSUB StoreBounds : RETURN
+1799 ShowHint:
+1800 REM Hover over an interactive object for a hint.
+1810 Hover=0 : Tip$="" : IF MOUSEY>24 THEN Hover=MESHPICK(MOUSEX,MOUSEY)
+1820 IF Hover=ChairID OR Held=ChairID THEN Tip$="HOLD + WASD TO MOVE CHAIR"
+1830 IF Hover=DoorID THEN Tip$="CLICK DOOR"
+1840 IF Hover=LampID THEN Tip$="CLICK LAMP"
+1850 IF Tip$<>"" THEN MOVE 14,HEIGHT-10:LABEL Tip$,RGB(255,248,207),-1
+1860 RETURN
+1899 MoveChair:
+1900 REM Move the armchair only if its new footprint is clear.
+1910 ChairXMin=Bounds(1,0)+DX : ChairXMax=Bounds(1,1)+DX : ChairZMin=Bounds(1,2)+DZ : ChairZMax=Bounds(1,3)+DZ
+1920 IF ChairXMin<-4 OR ChairXMax>4 OR ChairZMin<-3.4 OR ChairZMax>3.74 THEN RETURN
+1930 IF CameraX>ChairXMin-.18 AND CameraX<ChairXMax+.18 AND CameraZ>ChairZMin-.18 AND CameraZ<ChairZMax+.18 THEN RETURN
+1940 Blocked=0
+1950 FOR I=0 TO 6
+1955   IF I=1 OR I=3 THEN CONTINUE
+1960   IF ChairXMax>Bounds(I,0) AND ChairXMin<Bounds(I,1) AND ChairZMax>Bounds(I,2) AND ChairZMin<Bounds(I,3) THEN Blocked=1
+1970 NEXT I
+1980 IF Blocked THEN RETURN
+1990 Layout(1,0)=Layout(1,0)+DX : Layout(1,2)=Layout(1,2)+DZ
+1995 Prop=1 : GOSUB PlaceProp : MESHBOUNDS ChairV,B SCENE : GOSUB StoreBounds
+2000 GOSUB UpdateShadows : RETURN
+2099 ToggleDoor:
+2100 REM Keep the door clear of the viewer and the chair.
+2110 DoorAngle=-1.38-DoorAngle : GOSUB DoorBounds
+2120 TryX=CameraX : TryZ=CameraZ : GOSUB CheckPosition
+2130 IF Bounds(1,1)>Bounds(6,0) AND Bounds(1,0)<Bounds(6,1) AND Bounds(1,3)>Bounds(6,2) THEN Blocked=1
+2140 IF Blocked THEN DoorAngle=-1.38-DoorAngle:GOSUB DoorBounds
+2150 RETURN
+3000 REM Furniture layout: X, Y, Z, yaw, scale.
+3010 DATA -1.05,0,-2.57,0,1
+3020 DATA -2.80,0,1.02,1.5707963267948966,1
+3030 DATA -1.10,0,-.63,0,1
+3040 DATA -1.10,0,-.63,0,1.15
+3050 DATA -3.20,0,-2.50,0,1
+3060 DATA 2.37,0,-2.84,0,1
+3070 DATA -.99,2.02,-3.39,0,.92
+3080 DATA -.80,0,-.63,0,1
+3090 DATA 3.99,1.92,-.42,-1.57079632679,.84

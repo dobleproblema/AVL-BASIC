@@ -3,16 +3,19 @@
 
 import argparse
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import io
+import json
 import math
 from pathlib import Path
+import shutil
 import struct
+import subprocess
 import sys
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
-from wavefront import Model, Triangle, cross, difference, normalized, read_obj
+from wavefront import Model, Triangle, Vec3, cross, difference, normalized, read_obj
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,8 @@ class Part:
     faces: list[tuple]
     uv: list[tuple]
     texture: Texture | None
+    object_name: str = ""
+    position_ids: list[int] = field(default_factory=list, repr=False)
 
 
 def face_normal(model: Model, triangle: Triangle) -> tuple[float, float, float]:
@@ -40,18 +45,17 @@ def face_normal(model: Model, triangle: Triangle) -> tuple[float, float, float]:
     return normal
 
 
-def bload_png_size(png: bytes) -> tuple[int, int] | None:
-    # BLOAD in RGB mode accepts 8-bit RGB and RGBA PNGs. The IHDR lets us
-    # scale UVs to texels while leaving the image bytes unchanged.
+def bload_png_size(png: bytes, cutout: bool = False) -> tuple[int, int] | None:
+    # BLOAD AS RGBA also expands palette and grayscale PNGs.
     if len(png) < 33 or not png.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR"):
         return None
     width, height, depth, color_type = struct.unpack_from(">IIBB", png, 16)
-    if width and height and depth == 8 and color_type in (2, 6):
+    if width and height and (cutout or (depth == 8 and color_type in (2, 6))):
         return width, height
     return None
 
 
-def convert_to_rgb_png(path: Path, warnings: list[str]) -> tuple[bytes, tuple[int, int]] | None:
+def convert_to_png(path: Path, warnings: list[str], cutout: bool) -> tuple[bytes, tuple[int, int]] | None:
     try:
         from PIL import Image
     except ImportError as error:
@@ -62,11 +66,11 @@ def convert_to_rgb_png(path: Path, warnings: list[str]) -> tuple[bytes, tuple[in
 
     try:
         with Image.open(path) as source:
-            if "A" in source.getbands() or "transparency" in source.info:
+            if not cutout and ("A" in source.getbands() or "transparency" in source.info):
                 alpha = source.convert("RGBA").getchannel("A")
                 if alpha.getextrema()[0] < 255:
-                    warnings.append(f"Texture {path.name} has alpha. TMESH displays it as opaque.")
-            image = source.convert("RGB")
+                    warnings.append(f"Texture {path.name} has alpha. Use --cutout to preserve holes.")
+            image = source.convert("RGBA" if cutout else "RGB")
     except OSError as error:
         warnings.append(f"Texture {path} could not be decoded ({error}). Using the material color.")
         return None
@@ -76,15 +80,15 @@ def convert_to_rgb_png(path: Path, warnings: list[str]) -> tuple[bytes, tuple[in
     return buffer.getvalue(), image.size
 
 
-def load_texture(path: Path, stem: str, warnings: list[str]) -> Texture | None:
+def load_texture(path: Path, stem: str, warnings: list[str], cutout: bool = False) -> Texture | None:
     if not path.is_file():
         warnings.append(f"Texture {path} is missing. Using the material color.")
         return None
 
     png = path.read_bytes()
-    size = bload_png_size(png)
+    size = bload_png_size(png, cutout)
     if size is None:
-        converted = convert_to_rgb_png(path, warnings)
+        converted = convert_to_png(path, warnings, cutout)
         if converted is None:
             return None
         png, size = converted
@@ -94,7 +98,9 @@ def load_texture(path: Path, stem: str, warnings: list[str]) -> Texture | None:
     return Texture(f"{stem}-texture-{digest}.png", width, height, png)
 
 
-def build_parts(model: Model, output_stem: str) -> list[Part]:
+def build_parts(
+    model: Model, output_stem: str, *, split: str | None = None, cutout: bool = False
+) -> list[Part]:
     normals = [face_normal(model, triangle) for triangle in model.triangles]
     # Accumulate area-weighted normals across material boundaries and UV seams.
     smooth = defaultdict(lambda: [0.0, 0.0, 0.0])
@@ -106,8 +112,8 @@ def build_parts(model: Model, output_stem: str) -> list[Part]:
                     total[axis] += value
 
     textures: dict[Path, Texture | None] = {}
-    parts: dict[tuple[str | None, bool], Part] = {}
-    indices: dict[tuple[str | None, bool], dict[tuple, int]] = {}
+    parts: dict[tuple[str, str | None, bool], Part] = {}
+    indices: dict[tuple[str, str | None, bool], dict[tuple, int]] = {}
     for triangle, normal in zip(model.triangles, normals):
         material = model.materials.get(triangle.material)
         name = triangle.material or "Default"
@@ -121,12 +127,17 @@ def build_parts(model: Model, output_stem: str) -> list[Part]:
                 model.warnings.append(f"Material {name!r} has faces with missing UVs. Using color on those faces.")
             else:
                 if path not in textures:
-                    textures[path] = load_texture(path, output_stem, model.warnings)
+                    textures[path] = load_texture(path, output_stem, model.warnings, cutout)
                 texture = textures[path]
 
-        key = (triangle.material, texture is not None)
+        object_name = ""
+        if split == "objects":
+            object_name = triangle.object_name
+        elif split == "groups":
+            object_name = triangle.group
+        key = (object_name, triangle.material, texture is not None)
         if key not in parts:
-            parts[key] = Part(name, [], [], [], texture)
+            parts[key] = Part(name, [], [], [], texture, object_name)
             indices[key] = {}
         part = parts[key]
         vertex_indices = indices[key]
@@ -144,6 +155,7 @@ def build_parts(model: Model, output_stem: str) -> list[Part]:
             if vertex not in vertex_indices:
                 vertex_indices[vertex] = len(part.vertices)
                 part.vertices.append((*model.positions[corner.position], *shading_normal, *color))
+                part.position_ids.append(corner.position)
             face.append(vertex_indices[vertex])
             if texture is not None:
                 u, v = model.texcoords[corner.uv]
@@ -153,13 +165,89 @@ def build_parts(model: Model, output_stem: str) -> list[Part]:
     return list(parts.values())
 
 
+def bounds(parts: list[Part]) -> tuple[Vec3, Vec3]:
+    # Use only positions that survived triangulation, including every material.
+    low = [math.inf] * 3
+    high = [-math.inf] * 3
+    for part in parts:
+        for vertex in part.vertices:
+            for axis in range(3):
+                low[axis] = min(low[axis], vertex[axis])
+                high[axis] = max(high[axis], vertex[axis])
+    return tuple(low), tuple(high)
+
+
+def transform(
+    parts: list[Part], center: bool, ground: bool, scale: float, fit: tuple[int, float] | None
+) -> None:
+    low, high = bounds(parts)
+    if fit is not None:
+        axis, size = fit
+        span = high[axis] - low[axis]
+        if span == 0:
+            raise ValueError(f"Cannot resize a model with zero {'XYZ'[axis]} extent.")
+        scale = size / span
+    if not math.isfinite(scale) or scale <= 0:
+        raise ValueError("Scale and target dimensions must be finite and positive.")
+
+    origin = [0.0, low[1] if ground else 0.0, 0.0]
+    if center:
+        for axis in (0, 2):
+            origin[axis] = low[axis] / 2 + high[axis] / 2
+    # One transform for the whole model keeps all of its parts aligned.
+    for part in parts:
+        for index, vertex in enumerate(part.vertices):
+            xyz = tuple((vertex[axis] - origin[axis]) * scale for axis in range(3))
+            part.vertices[index] = xyz + vertex[3:]
+
+
 def basic_number(value: float) -> str:
     if not math.isfinite(value):
         raise ValueError("A generated mesh coordinate is too large.")
     return format(value, ".16g")
 
 
-def library_source(input_name: str, parts: list[Part]) -> str:
+def simplify_parts(parts: list[Part], ratio: float, blender: str | None) -> None:
+    if not 0 < ratio < 1:
+        raise ValueError("--lod must be a fraction between 0 and 1, for example 0.5.")
+    blender = blender or shutil.which("blender") or shutil.which("blender-launcher")
+    if not blender:
+        raise ValueError("--lod requires Blender. Specify its executable with --blender PATH.")
+
+    meshes = []
+    for part in parts:
+        # Restore OBJ connectivity across hard normals without joining unrelated objects.
+        positions = {key: v[:3] for key, v in zip(part.position_ids, part.vertices)}
+        indices = {key: index for index, key in enumerate(positions)}
+        faces = [[indices[part.position_ids[i]] for i in face] for face in part.faces]
+        meshes.append((list(positions.values()), faces, part.uv))
+    with TemporaryDirectory() as folder:
+        source, output = Path(folder) / "parts.json", Path(folder) / "lod.json"
+        source.write_text(json.dumps(meshes, allow_nan=False), encoding="utf-8")
+        command = [
+            blender, "--background", "--factory-startup", "--disable-autoexec",
+            "--python-exit-code", "1", "--python", str(Path(__file__).with_name("simplify.py")),
+            "--", str(source), str(output), str(ratio),
+        ]
+        if subprocess.run(command).returncode or not output.is_file():
+            raise ValueError("Blender could not simplify the mesh.")
+        simplified = json.loads(output.read_text(encoding="utf-8"))
+    for part, result in zip(parts, simplified, strict=True):
+        if result is not None:
+            vertices, part.faces, part.uv = result
+            color = part.vertices[0][6:]
+            part.vertices = [tuple(vertex) + color for vertex in vertices]
+            part.position_ids.clear()
+
+
+def bounds_data(parts: list[Part]) -> str:
+    low, high = bounds(parts)
+    return ",".join(basic_number(value) for value in (*low, *high))
+
+
+def library_source(
+    input_name: str, parts: list[Part], *, metadata: bool = False, cutout: bool = False
+) -> str:
     # Strip line separators from display names before including them in comments.
     input_name = " ".join(input_name.splitlines())
     directory_line = 1000
@@ -175,7 +263,7 @@ def library_source(input_name: str, parts: list[Part]) -> str:
         "90 LOCAL TexturePath$,Image$",
         "100 RESTORE FNDataLine(Part)",
         "110 READ TexturePath$",
-        '120 IF TexturePath$<>"" THEN BLOAD TexturePath$,Image$',
+        '120 IF TexturePath$<>"" THEN BLOAD TexturePath$,Image$' + (" AS RGBA" if cutout else ""),
         "130 FNTexture$=Image$",
         "140 FNEND",
         "150 DEF SUB LoadMesh(Part,V,F,UV)",
@@ -198,6 +286,29 @@ def library_source(input_name: str, parts: list[Part]) -> str:
         "320 NEXT J : NEXT I",
         "330 EXIT SUB",
     ]
+    if metadata:
+        lines.extend([
+            "340 SUBEND",
+            "350 DEF FNObject$(Part)",
+            "360 LOCAL Path$,StartLine,Name$",
+            "370 RESTORE FNDataLine(Part)",
+            "380 READ Path$,StartLine,Name$",
+            "390 FNObject$=Name$",
+            "400 FNEND",
+            "410 DEF FNMaterial$(Part)",
+            "420 LOCAL Path$,StartLine,Name$,Material$",
+            "430 RESTORE FNDataLine(Part)",
+            "440 READ Path$,StartLine,Name$,Material$",
+            "450 FNMaterial$=Material$",
+            "460 FNEND",
+            "470 DEF SUB LoadBounds(Part,B)",
+            "480 LOCAL Path$,StartLine,Name$,Material$",
+            "490 IF Part=0 THEN RESTORE 999 ELSE RESTORE FNDataLine(Part)",
+            "500 REDIM B(1,2)",
+            "510 READ Path$,StartLine,Name$,Material$,B(0,0),B(0,1),B(0,2),B(1,0),B(1,1),B(1,2)",
+            "520 EXIT SUB",
+            f'999 DATA "",0,"","",{bounds_data(parts)}',
+        ])
     directory = []
     data = []
     line = directory_line + len(parts)
@@ -206,7 +317,13 @@ def library_source(input_name: str, parts: list[Part]) -> str:
         data.append(f"{line} REM Part {index + 1}: {name}.")
         line += 1
         texture = part.texture.filename if part.texture else ""
-        directory.append(f'{directory_line + index} DATA "{texture}",{line}')
+        entry = f'{directory_line + index} DATA "{texture}",{line}'
+        if metadata:
+            # A double quote would close a BASIC DATA field.
+            label = " ".join(part.object_name.splitlines()).replace('"', "'")
+            material = name.replace('"', "'")
+            entry += f',"{label}","{material}",{bounds_data([part])}'
+        directory.append(entry)
         data.append(f"{line} DATA {len(part.vertices)},{len(part.faces)}")
         line += 1
         for rows in (part.vertices, part.faces, part.uv):
@@ -227,7 +344,11 @@ def write_atomic(path: Path, contents: bytes) -> None:
         temp_path.unlink(missing_ok=True)
 
 
-def convert(input_path: Path, output_path: Path) -> tuple[list[Part], list[str]]:
+def convert(
+    input_path: Path, output_path: Path, *, center: bool = False, ground: bool = False,
+    scale: float = 1.0, fit: tuple[int, float] | None = None, split: str | None = None,
+    metadata: bool = False, cutout: bool = False, lod: float | None = None, blender: str | None = None,
+) -> tuple[list[Part], list[str]]:
     if output_path.suffix.lower() != ".bas":
         raise ValueError("The output IMPORT library must have a .bas extension.")
     if input_path.resolve() == output_path.resolve():
@@ -236,8 +357,12 @@ def convert(input_path: Path, output_path: Path) -> tuple[list[Part], list[str]]
         raise ValueError("The output name contains characters that cannot be used in a BASIC file path.")
 
     model = read_obj(input_path)
-    parts = build_parts(model, output_path.stem)
-    source = library_source(input_path.name, parts)
+    parts = build_parts(model, output_path.stem, split=split, cutout=cutout)
+    if lod is not None:
+        simplify_parts(parts, lod, blender)
+    if center or ground or scale != 1 or fit is not None:
+        transform(parts, center, ground, scale, fit)
+    source = library_source(input_path.name, parts, metadata=metadata or bool(split), cutout=cutout)
     output_path.parent.mkdir(parents=True, exist_ok=True)
     textures = {part.texture.filename: part.texture.png for part in parts if part.texture}
     for filename, png in textures.items():
@@ -250,9 +375,27 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("obj", type=Path, help="Input OBJ. The MTL is relative to the OBJ, and textures to the MTL.")
     parser.add_argument("basic", type=Path, help="Output .bas library. Referenced PNGs are written beside it.")
+    parser.add_argument("--center", action="store_true", help="Center the model on X and Z.")
+    parser.add_argument("--ground", action="store_true", help="Put the base of the model at Y=0.")
+    size = parser.add_mutually_exclusive_group()
+    size.add_argument("--scale", type=float, default=1.0, help="Multiply all coordinates by this factor.")
+    for direction in ("width", "height", "depth"):
+        size.add_argument(f"--{direction}", type=float, help=f"Resize uniformly to this {direction}.")
+    parser.add_argument("--bounds", action="store_true", help="Include LoadBounds and part names.")
+    parser.add_argument("--split", choices=("objects", "groups"), help="Also split by OBJ names (implies --bounds).")
+    parser.add_argument("--cutout", action="store_true", help="Keep texture alpha for TMESH cutouts.")
+    parser.add_argument("--lod", type=float, help="Use Blender to keep a fraction of the triangles (e.g. 0.5).")
+    parser.add_argument("--blender", help="Path to Blender for --lod if absent from PATH.")
     args = parser.parse_args()
+    if args.blender and args.lod is None:
+        parser.error("--blender requires --lod.")
+    sizes = args.width, args.height, args.depth
+    fit = next(((axis, size) for axis, size in enumerate(sizes) if size is not None), None)
     try:
-        parts, warnings = convert(args.obj, args.basic)
+        parts, warnings = convert(
+            args.obj, args.basic, center=args.center, ground=args.ground, scale=args.scale, fit=fit,
+            split=args.split, metadata=args.bounds, cutout=args.cutout, lod=args.lod, blender=args.blender,
+        )
     except (OSError, ValueError) as error:
         parser.exit(1, f"error: {error}\n")
     for warning in warnings:

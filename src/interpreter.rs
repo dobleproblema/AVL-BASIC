@@ -44,6 +44,8 @@ mod texture_ops_tests;
 mod texture_transparency_tests;
 
 use alpha_ops::compile_alpha_clause;
+pub(crate) use alpha_ops::can_end_expression;
+pub(crate) use mesh_ops::mesh_light_modifier;
 use gouraud_ops::{CompiledFlatTriangle, CompiledGouraud, CompiledGouraudLine};
 use imports::{import_argument, is_import_alias, ActiveModule, ImportDeclaration, ImportedModule};
 use local_array_pool::LocalArrayPool;
@@ -54,7 +56,8 @@ pub(crate) use pack_validation::validate_pack;
 use string_variables::StringVariables;
 use sub_bindings::{SubBindingPlan, SubCallBindings};
 use mesh_ops::{
-    ActiveMeshScene, CompiledFlatMesh, CompiledGouraudMesh, CompiledMeshSettings, CompiledTexturedMesh,
+    CompiledMeshEffect, CompiledMeshQuery, CompiledMeshShadow, MeshShadowMap, ActiveMeshScene,
+    CompiledFlatMesh, CompiledGouraudMesh, CompiledMeshSettings, CompiledTexturedMesh,
     MeshSettingsKind,
 };
 use texture_ops::{
@@ -1871,6 +1874,7 @@ struct CompiledRect {
 #[derive(Debug, Clone)]
 struct CachedTexture {
     texture: Rc<Texture>,
+    cutout: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -2184,6 +2188,9 @@ enum CachedCommand {
     GouraudLine(Rc<CompiledGouraudLine>),
     FlatMesh(Rc<CompiledFlatMesh>),
     GouraudMesh(Rc<CompiledGouraudMesh>),
+    MeshQuery(Rc<CompiledMeshQuery>),
+    MeshEffect(Rc<CompiledMeshEffect>),
+    MeshShadow(Rc<CompiledMeshShadow>),
     MeshSettings(Rc<CompiledMeshSettings>),
     Circle(Rc<CompiledCircle>),
     Fill(Rc<CompiledFill>),
@@ -2790,6 +2797,8 @@ pub struct Interpreter {
     print_color_depth_for_test: Option<console::PrintColorDepth>,
     pub graphics: Graphics,
     active_mesh_scene: ActiveMeshScene,
+    mesh_shadow_map: Option<MeshShadowMap>,
+    mesh_light_maps: [Option<std::sync::Arc<crate::graphics::LightMap>>; 2],
     graphics_window: Option<GraphicsWindow>,
     graphics_fullscreen_requested: bool,
     graphics_sync_enabled: bool,
@@ -2929,6 +2938,8 @@ impl Interpreter {
             print_color_depth_for_test: None,
             graphics: Graphics::default(),
             active_mesh_scene: ActiveMeshScene::default(),
+            mesh_shadow_map: None,
+            mesh_light_maps: [None, None],
             graphics_window: None,
             graphics_fullscreen_requested: false,
             graphics_sync_enabled: false,
@@ -4429,6 +4440,9 @@ impl Interpreter {
         self.data_files.close_all()?;
         self.reset_audio();
         self.active_mesh_scene = ActiveMeshScene::default();
+        self.mesh_shadow_map = None;
+        self.mesh_light_maps = [None, None];
+        self.graphics.reset_mesh_effects();
         self.numeric_variables.clear();
         self.string_variables.clear();
         self.texture_cache.clear();
@@ -6051,6 +6065,9 @@ impl Interpreter {
                 self.data_files.close_all()?;
                 self.reset_audio();
                 self.active_mesh_scene = ActiveMeshScene::default();
+                self.mesh_shadow_map = None;
+                self.mesh_light_maps = [None, None];
+                self.graphics.reset_mesh_effects();
                 for name in self.immediate_functions.keys() {
                     self.functions.remove(name);
                     self.single_line_function_cache.remove(name.as_str());
@@ -6194,6 +6211,22 @@ impl Interpreter {
                 let compiled = CompiledGouraudMesh::compile(command[5..].trim())
                     .map_err(|error| self.with_current_line(error))?;
                 self.execute_compiled_gouraud_mesh(&compiled)
+            }
+            keyword @ ("MESHBOUNDS" | "MESHPROJECT") => {
+                let compiled = CompiledMeshQuery::compile(keyword, command[keyword.len()..].trim())
+                    .map_err(|error| self.with_current_line(error))?;
+                self.execute_compiled_mesh_query(&compiled)
+            }
+            keyword @ ("MESHID" | "MESHFOG") => {
+                let compiled =
+                    CompiledMeshEffect::compile(keyword, command[keyword.len()..].trim())
+                        .map_err(|error| self.with_current_line(error))?;
+                self.execute_compiled_mesh_effect(&compiled)
+            }
+            "MESHSHADOW" => {
+                let compiled = CompiledMeshShadow::compile(command[10..].trim())
+                    .map_err(|error| self.with_current_line(error))?;
+                self.execute_compiled_mesh_shadow(&compiled)
             }
             keyword @ ("MESHPOSE" | "MESHCAMERA" | "MESHLIGHT") => {
                 let compiled = CompiledMeshSettings::compile(
@@ -6404,6 +6437,15 @@ impl Interpreter {
             CachedCommand::FlatMesh(compiled) => self.execute_compiled_flat_mesh(compiled.as_ref()),
             CachedCommand::GouraudMesh(compiled) => {
                 self.execute_compiled_gouraud_mesh(compiled.as_ref())
+            }
+            CachedCommand::MeshQuery(compiled) => {
+                self.execute_compiled_mesh_query(compiled.as_ref())
+            }
+            CachedCommand::MeshEffect(compiled) => {
+                self.execute_compiled_mesh_effect(compiled.as_ref())
+            }
+            CachedCommand::MeshShadow(compiled) => {
+                self.execute_compiled_mesh_shadow(compiled.as_ref())
             }
             CachedCommand::MeshSettings(compiled) => {
                 self.execute_compiled_mesh_settings(compiled.as_ref())
@@ -8304,42 +8346,46 @@ impl Interpreter {
         &mut self,
         source: &CompiledTextureSource,
     ) -> BasicResult<Rc<Texture>> {
+        Ok(self.decode_texture(source, false)?.texture)
+    }
+
+    fn decode_texture(
+        &mut self,
+        source: &CompiledTextureSource,
+        allow_cutout: bool,
+    ) -> BasicResult<CachedTexture> {
+        let decode = |text: &str| {
+            let (texture, cutout) = if allow_cutout {
+                Texture::from_mesh_gscr(text)?
+            } else {
+                (Texture::from_gscr(text)?, false)
+            };
+            Ok(CachedTexture {
+                texture: Rc::new(texture),
+                cutout,
+            })
+        };
         if let Some(name) = &source.var_name {
             debug_assert!(self.active_functions.is_empty() || !self.function_call_stack.is_empty());
             if self.function_call_stack.is_empty() {
                 if let Some(cached) = self.texture_cache.get(name) {
-                    return Ok(cached.texture.clone());
+                    if cached.cutout && !allow_cutout {
+                        return Err(
+                            self.with_current_line(BasicError::new(ErrorCode::InvalidValue))
+                        );
+                    }
+                    return Ok(cached.clone());
                 }
                 let text = self.string_variables.get(name).cloned().unwrap_or_default();
-                let texture = Rc::new(Texture::from_gscr(&text).map_err(|mut e| {
-                    if e.line.is_none() {
-                        e.line = self.current_line;
-                    }
-                    e
-                })?);
-                self.texture_cache.insert(
-                    name.clone(),
-                    CachedTexture {
-                        texture: texture.clone(),
-                    },
-                );
-                return Ok(texture);
+                let cached = decode(&text).map_err(|e| self.with_current_line(e))?;
+                self.texture_cache.insert(name.clone(), cached.clone());
+                return Ok(cached);
             }
         }
-        let text = eval_compiled(self, &source.expr)
+        eval_compiled(self, &source.expr)
             .and_then(|value| value.into_string())
-            .map_err(|mut e| {
-                if e.line.is_none() {
-                    e.line = self.current_line;
-                }
-                e
-            })?;
-        Texture::from_gscr(&text).map(Rc::new).map_err(|mut e| {
-            if e.line.is_none() {
-                e.line = self.current_line;
-            }
-            e
-        })
+            .and_then(|text| decode(&text))
+            .map_err(|e| self.with_current_line(e))
     }
 
     fn execute_string_char_assignment(
@@ -15620,6 +15666,19 @@ impl Interpreter {
             "GMESH" => CompiledGouraudMesh::compile(trimmed[5..].trim())
                 .map(|compiled| CachedCommand::GouraudMesh(Rc::new(compiled)))
                 .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
+            keyword @ ("MESHBOUNDS" | "MESHPROJECT") => {
+                CompiledMeshQuery::compile(keyword, trimmed[keyword.len()..].trim())
+                    .map(|compiled| CachedCommand::MeshQuery(Rc::new(compiled)))
+                    .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed)))
+            }
+            keyword @ ("MESHID" | "MESHFOG") => {
+                CompiledMeshEffect::compile(keyword, trimmed[keyword.len()..].trim())
+                    .map(|compiled| CachedCommand::MeshEffect(Rc::new(compiled)))
+                    .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed)))
+            }
+            "MESHSHADOW" => CompiledMeshShadow::compile(trimmed[10..].trim())
+                .map(|compiled| CachedCommand::MeshShadow(Rc::new(compiled)))
+                .unwrap_or_else(|_| CachedCommand::Raw(Rc::<str>::from(trimmed))),
             keyword @ ("MESHPOSE" | "MESHCAMERA" | "MESHLIGHT") => CompiledMeshSettings::compile(
                 MeshSettingsKind::from_keyword(keyword),
                 trimmed[keyword.len()..].trim(),
@@ -16531,6 +16590,15 @@ impl EvalContext for Interpreter {
             "LBOUND" | "UBOUND" => {
                 return self.call_array_bound_function(name, args);
             }
+            "MESHVISIBLE" => {
+                let [Value::Str(bounds)] = args.as_slice() else {
+                    return Err(self.err(ErrorCode::ArgumentMismatch));
+                };
+                return self
+                    .mesh_visible(bounds)
+                    .map(Value::basic_bool)
+                    .map_err(|error| self.with_current_line(error));
+            }
             "DET" => {
                 return self.call_det_function(args);
             }
@@ -16646,6 +16714,10 @@ impl EvalContext for Interpreter {
                     .testchr(args[0].as_number()? as i32, args[1].as_number()? as i32)
                     .map(|ch| ch.to_string())
                     .unwrap_or_default(),
+            )),
+            "MESHPICK" if args.len() == 2 => Ok(Value::number(
+                self.graphics
+                    .mesh_pick(args[0].as_number()?, args[1].as_number()?) as f64,
             )),
             "TEST" if args.len() == 2 => Ok(Value::number(
                 self.graphics

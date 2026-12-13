@@ -8,6 +8,7 @@ pub(super) type CompiledGouraudLine = CompiledGouraudPrimitive<2>;
 pub(super) struct CompiledGouraudPrimitive<const VERTICES: usize> {
     depth: String,
     values: Box<[CompiledNumberExpr]>,
+    scene: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -124,6 +125,11 @@ mod tests {
 
 impl<const VERTICES: usize> CompiledGouraudPrimitive<VERTICES> {
     pub(super) fn compile(source: &str) -> BasicResult<Self> {
+        let (source, scene) = if VERTICES == 2 {
+            mesh_ops::split_scene_suffix(source)
+        } else {
+            (source, false)
+        };
         let args = split_arguments(source);
         if args.len() != VERTICES * 6 + 1 || args.iter().any(|a| a.trim().is_empty()) {
             return Err(BasicError::new(ErrorCode::ArgumentMismatch));
@@ -136,6 +142,7 @@ impl<const VERTICES: usize> CompiledGouraudPrimitive<VERTICES> {
         Ok(Self {
             depth,
             values: values.into_boxed_slice(),
+            scene,
         })
     }
 }
@@ -197,30 +204,31 @@ impl Interpreter {
         &mut self,
         compiled: &CompiledGouraud,
     ) -> BasicResult<()> {
-        self.draw_gouraud_primitive(compiled, Graphics::gouraud_triangle)
+        let vertices = self.eval_depth_vertices(&compiled.values)?;
+        self.draw_depth_primitive(&compiled.depth, |graphics, depth, width, height| {
+            graphics.gouraud_triangle(vertices, depth, width, height)
+        })
     }
 
     pub(super) fn execute_compiled_gouraud_line(
         &mut self,
         compiled: &CompiledGouraudLine,
     ) -> BasicResult<()> {
-        self.draw_gouraud_primitive(compiled, Graphics::gouraud_line)
-    }
-
-    fn draw_gouraud_primitive<const VERTICES: usize>(
-        &mut self,
-        compiled: &CompiledGouraudPrimitive<VERTICES>,
-        draw: impl FnOnce(
-            &mut Graphics,
-            [[f64; 6]; VERTICES],
-            &mut [f64],
-            usize,
-            usize,
-        ) -> BasicResult<()>,
-    ) -> BasicResult<()> {
         let vertices = self.eval_depth_vertices(&compiled.values)?;
-        self.draw_depth_primitive(&compiled.depth, |graphics, depth, width, height| {
-            draw(graphics, vertices, depth, width, height)
+        let line = if compiled.scene {
+            self.project_mesh_line(vertices)
+                .map_err(|error| self.with_current_line(error))?
+        } else {
+            Some(vertices)
+        };
+        self.with_scene_clip(compiled.scene, |vm| {
+            vm.draw_depth_primitive(
+                &compiled.depth,
+                |graphics, depth, width, height| match line {
+                    Some(line) => graphics.gouraud_line(line, depth, width, height),
+                    None => graphics.validate_depth_buffer(depth, width, height),
+                },
+            )
         })
     }
 

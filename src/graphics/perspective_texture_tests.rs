@@ -105,12 +105,10 @@ fn compare_polygon<const V: usize, const T: usize>(
         .collect();
     if canvas_vertices.iter().all(|vertex| vertex[2] > 0.0) {
         for raster in rasters.into_iter().flatten() {
-            let height = expected.height;
-            expected.raster_perspective_texture::<true, false>(
+            Graphics::raster_perspective_texture::<true, false>(
+                &mut (&mut expected, expected_depth.as_mut_slice()),
                 texture,
                 raster,
-                &mut expected_depth,
-                height,
                 0,
             );
         }

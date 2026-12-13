@@ -1,6 +1,23 @@
 //! Local opacity clauses for 2D drawing, introduced by the reserved ALPHA keyword.
 use super::*;
 
+// A contextual keyword follows a complete expression, not a comma or operator.
+pub(crate) fn can_end_expression(prefix: &str) -> bool {
+    let Some(last) = prefix.chars().last() else {
+        return false;
+    };
+    if ",+-*/\\^=<>(&|".contains(last) {
+        return false;
+    }
+    let word = prefix
+        .rsplit(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+        .next()
+        .unwrap_or("");
+    !["MOD", "AND", "OR", "XOR", "NOT", "EQV", "IMP"]
+        .iter()
+        .any(|operator| word.eq_ignore_ascii_case(operator))
+}
+
 pub(super) fn compile_alpha_clause(
     source: &str,
 ) -> BasicResult<(&str, Option<CompiledNumberExpr>)> {
@@ -25,21 +42,7 @@ pub(super) fn compile_alpha_clause(
                     continue;
                 }
                 let prefix = source[..index].trim_end();
-                // The suffix follows complete drawing arguments, not a comma or operator.
-                let Some(last) = prefix.chars().last() else {
-                    continue;
-                };
-                if ",+-*/\\^=<>(&|".contains(last) {
-                    continue;
-                }
-                let word = prefix
-                    .rsplit(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
-                    .next()
-                    .unwrap_or("");
-                if ["MOD", "AND", "OR", "XOR", "NOT", "EQV", "IMP"]
-                    .iter()
-                    .any(|operator| word.eq_ignore_ascii_case(operator))
-                {
+                if !can_end_expression(prefix) {
                     continue;
                 }
                 let expression = source[index + 5..].trim();

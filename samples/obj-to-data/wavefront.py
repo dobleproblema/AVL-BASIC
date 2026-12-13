@@ -26,6 +26,8 @@ class Triangle:
     material: str | None
     smoothing: str | None
     line: int
+    object_name: str = ""
+    group: str = ""
 
 
 @dataclass
@@ -138,7 +140,7 @@ def read_materials(path: Path, model: Model) -> None:
                 )
                 if not opaque:
                     model.warnings.append(
-                        f"{path}:{line}: {name} has opacity settings; output is opaque."
+                        f"{path}:{line}: ignoring MTL opacity settings for {name}."
                     )
         except ValueError as error:
             raise ValueError(f"{path}:{line}: {error}") from error
@@ -333,7 +335,8 @@ def read_obj(path: Path) -> Model:
     model = Model()
     material: str | None = None
     smoothing: str | None = None
-    faces: list[tuple[int, tuple[Corner, ...], str | None, str | None]] = []
+    object_name = group = ""
+    faces: list[tuple[int, tuple[Corner, ...], str | None, str | None, str, str]] = []
     libraries: set[Path] = set()
     ignored: set[str] = set()
     for line, operation, args in statements(path):
@@ -356,7 +359,11 @@ def read_obj(path: Path) -> Model:
                 if len(words) < 3:
                     raise ValueError("A face needs at least three corners.")
                 corners = tuple(read_corner(word, model) for word in words)
-                faces.append((line, corners, material, smoothing))
+                faces.append((line, corners, material, smoothing, object_name, group))
+            elif operation == "o":
+                object_name = args
+            elif operation == "g":
+                group = args
             elif operation == "usemtl":
                 material = required_name(args, operation)
             elif operation == "s":
@@ -378,7 +385,7 @@ def read_obj(path: Path) -> Model:
 
     degenerate = 0
     nonplanar = 0
-    for line, corners, material, smoothing in faces:
+    for line, corners, material, smoothing, object_name, group in faces:
         try:
             triangles, off_plane = triangulate(corners, model)
         except ValueError as error:
@@ -386,7 +393,7 @@ def read_obj(path: Path) -> Model:
         degenerate += not triangles
         nonplanar += off_plane
         for triangle in triangles:
-            model.triangles.append(Triangle(triangle, material, smoothing, line))
+            model.triangles.append(Triangle(triangle, material, smoothing, line, object_name, group))
     if not model.triangles:
         raise ValueError(f"{path}: no usable triangle faces; export the object as a polygon mesh.")
     if ignored:
