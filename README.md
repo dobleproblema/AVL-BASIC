@@ -519,5 +519,5 @@ Windows, Linux and macOS packages are published in GitHub Releases.
 AVL BASIC is free software released under the MIT License. See [`COPYING`](COPYING).
 
 The licenses and copyright notices for third-party dependencies are collected
-in [`LICENSES`](LICENSES), included in both
+in [`LICENSES`](LICENSES), included in all three
 desktop packages alongside [`COPYING`](COPYING).
