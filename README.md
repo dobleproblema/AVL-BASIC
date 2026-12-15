@@ -2,12 +2,12 @@
 
 <table align="center">
 <tr>
-  <td width="50%"><a href="samples/g-furniture-room-lights.bas"><img src="samples/showcase/g-furniture-room-lights.png" alt="Red and blue lamps cast shadows on opposite walls and on either side of the cactus on the coffee table" width="350"></a></td>
-  <td width="50%"><a href="samples/g-utah-teapot.bas"><img src="samples/showcase/g-utah-teapot.png" alt="The Utah Teapot rendered with Gouraud shading in AVL BASIC" width="350"></a></td>
+  <td width="50%"><a href="samples/3d-furniture-room-lights.bas"><img src="samples/showcase/3d-furniture-room-lights.png" alt="Red and blue lamps cast shadows on opposite walls and on either side of the cactus on the coffee table" width="350"></a></td>
+  <td width="50%"><a href="samples/3d-utah-teapot.bas"><img src="samples/showcase/3d-utah-teapot.png" alt="The Utah Teapot rendered with Gouraud shading in AVL BASIC" width="350"></a></td>
 </tr>
 <tr>
-  <td width="50%"><a href="samples/g-dustline.bas"><img src="samples/showcase/g-dustline.png" alt="Dustline racing on a banked dirt circuit" width="350"></a></td>
-  <td width="50%"><a href="samples/g-raytracer.bas"><img src="samples/showcase/g-raytracer.png" alt="RayTracer rendering reflective and refractive spheres over a checkerboard floor" width="350"></a></td>
+  <td width="50%"><a href="samples/game-dustline.bas"><img src="samples/showcase/game-dustline.png" alt="Dustline racing on a banked dirt circuit" width="350"></a></td>
+  <td width="50%"><a href="samples/3d-raytracer.bas"><img src="samples/showcase/3d-raytracer.png" alt="RayTracer rendering reflective and refractive spheres over a checkerboard floor" width="350"></a></td>
 </tr>
 </table>
 
@@ -25,14 +25,14 @@ daily use, packaged distribution, and source builds.
 `FMESH`, `GMESH` and `TMESH` draw indexed meshes with flat colors, Gouraud
 shading or textures. Add `SCENE` to transform, light, project and clip a model
 using the active pose, camera and light. Start with the
-[two orbiting cubes](samples/g-cube2.bas) or explore the
-[room with two lamps](samples/g-furniture-room-lights.bas). Switch either lamp off
+[two orbiting cubes](samples/3d-cube2.bas) or explore the
+[room with two lamps](samples/3d-furniture-room-lights.bas). Switch either lamp off
 and watch its shadow fall across the wall or floor.
 
-The [textured cabinet](samples/g-kaykit-cabinet.bas) loads model data with
+The [textured cabinet](samples/3d-kaykit-cabinet.bas) loads model data with
 `IMPORT` and reads its texture separately. The included
 [OBJ converter](samples/obj-to-data/README.md) prepares those files.
-The [Utah teapot](samples/g-utah-teapot.bas) combines a Gouraud mesh with a
+The [Utah teapot](samples/3d-utah-teapot.bas) combines a Gouraud mesh with a
 depth-tested gradient line and flat triangle.
 
 ## What's new in 1.7
@@ -66,13 +66,13 @@ perspective-correct texture mapping with vertex RGB modulation. Share the same
 numeric depth array with `GTRIANGLE` to mix textured and Gouraud surfaces;
 calculate lighting in BASIC and pass its colors at each vertex. Existing affine
 texture syntax keeps its behavior. See the self-contained
-[textured cube light example](samples/g-cube-textured-light.bas) and manual
+[textured cube light example](samples/3d-cube-textured-light.bas) and manual
 section 6.3 for the three forms.
 
 An optional final transparent color works like `SPRITE` in `TRECTANGLE`,
 `TTRIANGLE`, and `TQUAD`. Start with the compact
 [2D texture comparison](samples/g-texture-transparent.bas), then the
-[transparent cube](samples/g-cube-transparent.bas), which combines six
+[transparent cube](samples/3d-cube-transparent.bas), which combines six
 grille-textured faces with a four-corner Gouraud background;
 transparent texels leave the shared depth buffer untouched.
 
@@ -189,12 +189,12 @@ debugging.
 <table>
 <tr>
 <td width="33%" valign="top">
-  <a href="samples/README.md#highlight-g-crystal"><img src="samples/showcase/g-crystal.png" alt="Crystal Siege: a destructible crystal cathedral and its golden core" width="100%"></a><br>
+  <a href="samples/README.md#highlight-game-crystal"><img src="samples/showcase/game-crystal.png" alt="Crystal Siege: a destructible crystal cathedral and its golden core" width="100%"></a><br>
   <strong>Crystal Siege</strong><br>
   Rescue the golden core, then demolish a cathedral, observatory or skyport with ten shots.
 </td>
 <td width="33%" valign="top">
-  <a href="samples/README.md#highlight-g-voxel"><img src="samples/showcase/g-voxel.png" alt="Flight over a procedural voxel landscape" width="100%"></a><br>
+  <a href="samples/README.md#highlight-3d-voxel"><img src="samples/showcase/3d-voxel.png" alt="Flight over a procedural voxel landscape" width="100%"></a><br>
   <strong>Voxel World</strong><br>
   Fly over procedural terrain with filtered lighting and fog.
 </td>
@@ -206,7 +206,7 @@ debugging.
 </tr>
 <tr>
 <td width="33%" valign="top">
-  <a href="samples/README.md#highlight-g-animation2"><img src="samples/showcase/g-animation2.png" alt="Mathematical surface shaded by a rotating light in real time" width="100%"></a><br>
+  <a href="samples/README.md#highlight-3d-animation2"><img src="samples/showcase/3d-animation2.png" alt="Mathematical surface shaded by a rotating light in real time" width="100%"></a><br>
   <strong>Real-Time Moving Light</strong><br>
   A rotating light shades a procedural surface in real time.
 </td>
@@ -216,14 +216,14 @@ debugging.
   Deep fractal detail rendered directly with AVL BASIC graphics.
 </td>
 <td width="33%" valign="top">
-  <a href="samples/README.md#highlight-g-dungeon"><img src="samples/showcase/g-dungeon.png" alt="Textured first-person dungeon with warm torch lighting and a lantern" width="100%"></a><br>
+  <a href="samples/README.md#highlight-game-dungeon"><img src="samples/showcase/game-dungeon.png" alt="Blue and amber torches cast shadows across the dungeon floor" width="100%"></a><br>
   <strong>AVL Dungeon</strong><br>
-  Find the key and escape a maze with warm torch lighting and original audio.
+  Watch shadows dance across the maze as blue and amber torches flicker. Press L to compare four lighting modes.
 </td>
 </tr>
 <tr>
 <td width="33%" valign="top">
-  <a href="samples/README.md#highlight-g-shadow"><img src="samples/showcase/g-shadow.png" alt="An arch casts shadows across the floor under a movable light" width="100%"></a><br>
+  <a href="samples/README.md#highlight-3d-shadow"><img src="samples/showcase/3d-shadow.png" alt="An arch casts a shadow on its inner face and across the floor" width="100%"></a><br>
   <strong>Arch Shadows</strong><br>
   Move the light with the mouse and press Q to change the resolution of the arch's shadow map.
 </td>
@@ -240,12 +240,15 @@ debugging.
 </tr>
 </table>
 
-The [room with two lamps](samples/g-furniture-room-lights.bas) loads eight models with
+The [room with two lamps](samples/3d-furniture-room-lights.bas) loads eight models with
 `IMPORT`. Walk around with WASD and press 1 or 2 to toggle the red and blue
-lights. The [daylight variant](samples/g-furniture-room.bas) pairs a single
+lights. The [daylight variant](samples/3d-furniture-room.bas) pairs a single
 lamp with cool daylight.
 
-**[Explore all 23 visual highlights and the complete 163-program catalog →](samples/README.md)**
+Try [seven short 3D examples](samples/README.md#short-3d-examples) to measure a model,
+pick an object with the mouse, or cast a shadow on the ground.
+
+**[Explore all 23 visual highlights and the complete 170-program catalog →](samples/README.md)**
 
 ## Download
 
@@ -291,7 +294,7 @@ with `Ctrl+C` available to cancel it.
 Try the [Old-School Demo with original looping music](samples/g-old-school.bas),
 the [CPC manual duet](samples/s-cpc-duet.bas), the
 [playback controls example](samples/s-audio.bas), or
-[Arkanoid with sound effects](samples/g-arkanoid.bas). The required audio
+[Arkanoid with sound effects](samples/game-arkanoid.bas). The required audio
 files are included in all three desktop packages.
 
 ## Quick Start
@@ -323,7 +326,10 @@ RUN "samples/g-old-school.bas"
 `HELP topic` gives a compact syntax and parameter reminder. Its complete
 catalog is compiled into the executable: the interpreter never needs the
 source catalog, this README, the manuals, or the sample tree at runtime. The
-163 sample programs and their visual gallery are optional companion material.
+170 sample programs and their visual gallery are optional companion material.
+
+From the package root, enter `CD "samples"` in AVL BASIC. Use `CAT "3d-*.bas"`
+for 3D examples or `CAT "game-*.bas"` for playable games.
 
 The [Arkanoid tutorial folder](samples/tutorials/arkanoid/) contains four programs
 that take you from moving a paddle to breaking bricks. Follow the guide in
@@ -474,7 +480,7 @@ connection.
 
 - [`src/`](src/): interpreter, parser helpers, graphics, console, and window backend
 - [`tests/`](tests/): Rust unit and integration tests
-- [`samples/`](samples/): 163 BASIC programs and their browsable catalog
+- [`samples/`](samples/): 170 BASIC programs and their browsable catalog
 - [`samples/showcase/`](samples/showcase/): runtime captures of the examples
 - [`samples/assets/`](samples/assets/): image and audio assets used by examples
 - [`assets/fonts/`](assets/fonts/): editable embedded bitmap font source

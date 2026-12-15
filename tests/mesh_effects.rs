@@ -16,9 +16,10 @@ const BACK: &str = "MESHID 1:FTRIANGLE D,10,10,.25,300,10,.25,10,300,.25,RGB(0,0
 fn room_imports_places_and_picks_the_furniture_and_checks_moves() {
     let mut vm = Interpreter::new();
     let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/g-furniture-room.bas");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/3d-furniture-room.bas");
     vm.load_file(&path).unwrap();
-    // Replace the repeated frame with a few deterministic actions in the actual sample.
+    // Sample the tabletop in the cactus's shadow. Per-light shadows preserve
+    // daylight, while the global pass also darkens the daylight contribution.
     let loop_end = vm
         .program
         .line_numbers()
@@ -36,7 +37,13 @@ fn room_imports_places_and_picks_the_furniture_and_checks_moves() {
         .unwrap();
     vm.program
         .merge_text(
-            "9000 MESHPROJECT LampX,LampY-.15,LampZ,SX,SY,Q\n\
+            "9000 MESHPROJECT Layout(7,0)+.3,Layout(7,1),Layout(7,2)+.23,SX,SY,Q\n\
+         9001 Probe=Probe+1\n\
+         9002 IF Probe=1 THEN InShade=TEST(SX,SY):GlobalMode=1:ShadowDirty=1:GOTO MainLoop\n\
+         9003 IF Probe=2 THEN GlobalShade=TEST(SX,SY):LampOn=0:GOTO MainLoop\n\
+         9004 IF Probe=3 THEN DayOnly=TEST(SX,SY):LampOn=1:Shadows=0:GOTO MainLoop\n\
+         9006 Lit=TEST(SX,SY)\n\
+         9008 MESHPROJECT LampX,LampY-.15,LampZ,SX,SY,Q\n\
          9010 Picked=MESHPICK(SX,SY)\n\
          9020 DX=.12:DZ=.20:GOSUB MoveChair\n\
          9030 DX=10:GOSUB MoveChair\n\
@@ -45,6 +52,9 @@ fn room_imports_places_and_picks_the_furniture_and_checks_moves() {
         )
         .unwrap();
     vm.run_loaded().unwrap();
+    assert_eq!(value(&mut vm, "InShade"), value(&mut vm, "DayOnly"));
+    assert!(value(&mut vm, "GlobalShade") < value(&mut vm, "DayOnly"));
+    assert!(value(&mut vm, "Lit") > value(&mut vm, "DayOnly"));
     assert_eq!(value(&mut vm, "Picked=LampID"), -1.);
     assert!((value(&mut vm, "Layout(2,1)") - 0.0184).abs() < 1e-8);
     assert!((value(&mut vm, "Layout(7,1)") - 0.5184).abs() < 1e-8);

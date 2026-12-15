@@ -395,7 +395,7 @@ fn run_sub_depth_parameters_are_resolved_after_expression_redim() {
 
 #[test]
 fn textured_cube_sample_runs_all_lighting_and_polygon_modes() {
-    let source = include_str!("../../samples/g-cube-textured-light.bas")
+    let source = include_str!("../../samples/3d-cube-textured-light.bas")
         .replace("MAXFRAMES=0", "MAXFRAMES=2")
         .replace("FIXEDDT=0", "FIXEDDT=1/60")
         .replace("CAP=1", "CAP=0")

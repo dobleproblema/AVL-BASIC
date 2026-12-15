@@ -4,7 +4,7 @@
 120 DIM D(WIDTH-1,HEIGHT-1) : SMALLFONT TRANSPARENT
 130 GOSUB MakeArch : GOSUB MakeFloor
 140 MESHPOSE 0,0,0,0,0,0
-150 MX=130 : MY=420 : LightY=4 : Shadows=1 : Cap=1
+150 MX=170 : MY=450 : LightY=4 : Shadows=1 : Cap=1
 155 ShadowScale=1
 160 ON MOUSE MOVE GOSUB MoveLight : ON MOUSE LEFTDRAG GOSUB MoveLight : ON MOUSE RIGHTDRAG GOSUB MoveLight
 170 Last=TIME
@@ -20,11 +20,11 @@
 280   MESHSHADOW MAP D,1
 290   MapX=LightX : MapZ=LightZ : MapReady=1
 300 ENDIF
-310 REM MAP restores full resolution. Only the floor receives the shadow.
+310 REM One USE applies the shadow to both the arch and the floor.
 320 MESHCAMERA 5,5.2,7.5,0,.7,0,520
 330 CLG OFFSCREEN : MAT D=0
+335 IF Shadows THEN MESHSHADOW USE 1
 340 GMESH D,ArchV,ArchF SCENE
-350 IF Shadows THEN MESHSHADOW USE 1
 360 GMESH D,FloorV,FloorF SCENE
 370 MESHPROJECT LightX,LightY,LightZ,PX,PY,Q
 380 INK RGB(255,231,152) : CIRCLE PX,PY,7 : FCIRCLE PX,PY,3

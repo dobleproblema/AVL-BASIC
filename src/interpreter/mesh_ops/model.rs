@@ -1,3 +1,4 @@
+use super::SHADOW_SLOTS;
 use crate::{BasicError, BasicResult, ErrorCode};
 
 type Vector = [f64; 3];
@@ -264,7 +265,7 @@ struct ShadowBinding {
 pub(super) struct Lighting {
     primary: Light,
     additional: Vec<Light>,
-    shadows: [Option<ShadowBinding>; 2],
+    shadows: [Option<ShadowBinding>; SHADOW_SLOTS],
     ambient: f64,
     shoulder: f64,
 }
@@ -274,7 +275,7 @@ impl Lighting {
         Self {
             primary,
             additional: Vec::new(),
-            shadows: [None; 2],
+            shadows: [None; SHADOW_SLOTS],
             ambient,
             shoulder,
         }
@@ -326,16 +327,16 @@ impl Lighting {
         });
     }
 
-    // Compute the four visibility combinations once per face or vertex. Even
-    // under highlight compression, a blocked source contributes only its
-    // unblocked fraction. Ambient and the other light are never attenuated.
-    fn shade_variants(
+    // Bit i means the i-th projector is blocked. Apply attenuation
+    // before compressing highlights, in the same order as regular lighting.
+    fn shade_variants<const N: usize>(
         &self,
         position: Vector,
         normal: Vector,
         color: Vector,
-    ) -> BasicResult<[Vector; 4]> {
-        let mut sums = [[self.ambient; 3]; 4];
+    ) -> BasicResult<[Vector; N]> {
+        let mut sums = [[self.ambient; 3]; N];
+        let mut active: usize = 0;
         for (i, source) in std::iter::once(&self.primary)
             .chain(&self.additional)
             .enumerate()
@@ -344,22 +345,37 @@ impl Lighting {
             if flux == 0.0 {
                 continue;
             }
-            let mut factors = [flux; 4];
-            for (slot, binding) in self.shadows.iter().enumerate() {
-                if let Some(binding) = binding.filter(|b| b.light == i) {
-                    let attenuated = flux * (1.0 - binding.strength);
-                    factors[1 << slot] = attenuated;
-                    factors[3] = attenuated;
+            // Split a state only when a new source contributes to this
+            // vertex. Zero diffuse terms never multiply the work that follows.
+            let binding = self.shadows[..N.ilog2() as usize]
+                .iter()
+                .enumerate()
+                .find_map(|(slot, b)| b.filter(|b| b.light == i).map(|b| (1 << slot, b.strength)));
+            let direct = source.color.map(|c| c * flux);
+            let mut state = active;
+            loop {
+                let rgb = sums[state];
+                if let Some((bit, strength)) = binding {
+                    let shadow = flux * (1.0 - strength);
+                    sums[state | bit] = std::array::from_fn(|c| rgb[c] + source.color[c] * shadow);
                 }
+                sums[state] = std::array::from_fn(|c| rgb[c] + direct[c]);
+                if state == 0 {
+                    break;
+                }
+                state = (state - 1) & active;
             }
-            for (sum, factor) in sums.iter_mut().zip(factors) {
-                for (channel, tint) in sum.iter_mut().zip(source.color) {
-                    *channel += tint * factor;
-                }
+            if let Some((bit, _)) = binding {
+                active |= bit;
             }
         }
-        for rgb in &mut sums {
-            *rgb = modulate(color, rgb.map(|channel| self.compress(channel)))?;
+        for state in 0..N {
+            let used = state & active;
+            sums[state] = if used == state {
+                modulate(color, sums[state].map(|channel| self.compress(channel)))?
+            } else {
+                sums[used]
+            };
         }
         Ok(sums)
     }
@@ -508,17 +524,22 @@ impl ModelScene {
     }
 
     pub(super) fn shadow_views(
-        &self,
+        &mut self,
         graphics: &crate::graphics::Graphics,
-        maps: &[Option<std::sync::Arc<crate::graphics::LightMap>>; 2],
-    ) -> BasicResult<Option<[Option<crate::graphics::LightView>; 2]>> {
+        maps: &[Option<std::sync::Arc<crate::graphics::LightMap>>; SHADOW_SLOTS],
+    ) -> BasicResult<Option<[Option<crate::graphics::LightView>; SHADOW_SLOTS]>> {
         if self.light.shadows.iter().all(Option::is_none) {
             return Ok(None);
         }
         let camera = self.camera;
         let [center, focal] = graphics.mesh_projection(camera.center, camera.focal)?;
-        let mut views = [None, None];
-        for (slot, binding) in self.light.shadows.iter().enumerate() {
+        // This is a private copy for one mesh. Compact live projectors and
+        // their bindings together, leaving the BASIC slots untouched. E.g.
+        // using just slots 3 and 4 still takes the two-light path.
+        let mut views = [const { None }; SHADOW_SLOTS];
+        let mut count = 0;
+        let bindings = std::mem::take(&mut self.light.shadows);
+        for (slot, binding) in bindings.into_iter().enumerate() {
             if let Some(binding) = binding {
                 let map = maps[slot]
                     .as_ref()
@@ -526,8 +547,8 @@ impl ModelScene {
                 if map.is_empty() {
                     continue;
                 }
-                // Strength was folded into shade_variants before highlight compression.
-                views[slot] = Some(crate::graphics::LightView::new(
+                // Strength is folded into shade_variants before highlight compression.
+                let view = crate::graphics::LightView::new(
                     map.clone(),
                     camera.eye,
                     camera.right,
@@ -537,18 +558,23 @@ impl ModelScene {
                     focal,
                     1.0,
                     binding.bias,
-                ));
+                );
+                if view.reaches_screen(graphics.width, graphics.height) {
+                    self.light.shadows[count] = Some(binding);
+                    views[count] = Some(view);
+                    count += 1;
+                }
             }
         }
-        Ok(views.iter().any(Option::is_some).then_some(views))
+        Ok((count != 0).then_some(views))
     }
 
-    pub(super) fn shadow_vertex(
+    pub(super) fn shadow_vertex<const N: usize>(
         &self,
         point: ModelPoint,
         normal: Vector,
         color: Vector,
-    ) -> BasicResult<[Vector; 4]> {
+    ) -> BasicResult<[Vector; N]> {
         if normal.iter().any(|value| !value.is_finite()) {
             return Err(BasicError::new(ErrorCode::InvalidArgument));
         }
@@ -556,11 +582,11 @@ impl ModelScene {
             .shade_variants(point.relative, self.pose.rotate(normal), color)
     }
 
-    pub(super) fn shadow_face(
+    pub(super) fn shadow_face<const N: usize>(
         &self,
         face: &[ModelPoint],
         color: Vector,
-    ) -> BasicResult<[Vector; 4]> {
+    ) -> BasicResult<[Vector; N]> {
         let (center, normal) = Self::face_geometry(face)?;
         self.light.shade_variants(center, normal, color)
     }
@@ -585,6 +611,12 @@ impl ModelScene {
         Ok((center, normal))
     }
 
+    pub(super) fn outside_depth<const N: usize>(&self, face: &[ModelVertex<N>; 3]) -> bool {
+        self.camera
+            .planes()
+            .any(|plane| face.iter().all(|v| !plane.contains(v.view[2])))
+    }
+
     pub(super) fn clip_and_project<const N: usize>(
         &self,
         face: [ModelVertex<N>; 3],
@@ -594,11 +626,7 @@ impl ModelScene {
         }
         // All three corners must be outside the same plane. A triangle with
         // no visible corner can still span the entire near-to-far interval.
-        if self
-            .camera
-            .planes()
-            .any(|plane| face.iter().all(|v| !plane.contains(v.view[2])))
-        {
+        if self.outside_depth(&face) {
             return [None; 3];
         }
 

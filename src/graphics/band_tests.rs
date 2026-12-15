@@ -68,47 +68,57 @@ fn bands_match_the_whole_frame_including_depth_bits_ids_and_fog() {
             })
             .collect(),
     };
-    let light = [Some(projector(w, h, 3)), Some(projector(w, h, 43))];
+    let light = [3, 43, 26, 51].map(|phase| Some(projector(w, h, phase)));
     for (views, effects) in [
-        (&light, true),
-        (&light, false),
+        (&light[..], true),
+        (&light[..3], true),
+        (&light[..2], true),
+        (&light[..2], false),
+        (&[light[0].clone(), None], true),
+        (&[None, light[1].clone()], false),
         (&[None, None], true),
         (&[None, None], false),
     ] {
-        let mut mesh = ReceiverMesh::new(views);
-        let colors = [
-            [232., 163., 110.],
-            [90., 41., 29.],
-            [217., 130., 95.],
-            [50., 34., 24.],
-        ];
+        let mut mesh = ReceiverMesh::new(views, 2).unwrap();
+        let colors: Vec<_> = (0..1 << views.len())
+            .map(|mask| {
+                let base = [
+                    [232., 163., 110.],
+                    [90., 41., 29.],
+                    [217., 130., 95.],
+                    [50., 34., 24.],
+                ][mask & 3];
+                base.map(|c| c - 4.0 * (mask >> 2) as f64)
+            })
+            .collect();
         for offset in [0., 0.00000001, 13.42] {
             let xyz = [
                 [-20.25, 9.5 + offset, 0.28],
                 [388.8, -11.2, 0.65],
                 [319.125, 248.7 - offset, 0.92],
             ];
-            mesh.push_flat(&image, xyz, colors).unwrap();
+            mesh.push_flat(&image, xyz, &colors).unwrap();
             let vertices = [
                 [-15.5, 194.5, 0.68],
                 [159.8, -16.3, 0.83],
                 [376.2, 212.25 - offset, 0.31],
             ];
             for textured in [false, true] {
-                let v = std::array::from_fn(|i| {
-                    let mut a = [0.; 17];
-                    a[..3].copy_from_slice(&vertices[i]);
-                    if textured {
-                        a[2] += 0.07;
-                    }
-                    a[3] = [-8., 0.5, 20.][i];
-                    a[4] = [8., -6., 15.75][i];
-                    for j in 0..12 {
-                        a[5 + j] = colors[j / 3][j % 3] - 3.2 * i as f64;
-                    }
-                    a
+                let points = std::array::from_fn(|i| {
+                    let [x, y, q] = vertices[i];
+                    let u = [-8., 0.5, 20.][i];
+                    let v = [8., -6., 15.75][i];
+                    [x, y, if textured { q + 0.07 } else { q }, u, v]
                 });
-                mesh.push_smooth(&image, v, textured).unwrap();
+                let rgb: [Vec<_>; 3] = std::array::from_fn(|i| {
+                    colors
+                        .iter()
+                        .map(|base| base.map(|c| c - 3.2 * i as f64))
+                        .collect()
+                });
+                let palettes = rgb.each_ref().map(Vec::as_slice);
+                mesh.push_smooth(&image, points, palettes, textured)
+                    .unwrap();
             }
         }
         let mut reference = image.clone();
@@ -121,11 +131,13 @@ fn bands_match_the_whole_frame_including_depth_bits_ids_and_fog() {
         let mut b = depth.clone();
         let tex = Some((&texture, true));
         mesh.paint(&mut (&mut reference, a.as_mut_slice()), tex);
-        let mut bounds = bands::Extent::default();
-        for (tri, _) in &mesh.triangles {
-            tri.extend(&mut bounds);
-        }
-        bounds.draw_bands(&mut candidate, &mut b, 5, |band| mesh.paint(band, tex));
+        // The clipped rectangle excludes both left and right columns. Check
+        // the complete buffers so a shifted band origin cannot go unnoticed.
+        let bounds = std::mem::take(&mut mesh.extent);
+        let jobs_per_worker = if views.len() > 2 { 5 } else { 2 };
+        bounds.draw_bands(&mut candidate, &mut b, 5, jobs_per_worker, |band| {
+            mesh.paint(band, tex)
+        });
         assert!(reference.buffer_dirty);
         assert!(a.iter().zip(&b).all(|(p, q)| p.to_bits() == q.to_bits()));
         assert_eq!(reference.buffer_dirty, candidate.buffer_dirty);

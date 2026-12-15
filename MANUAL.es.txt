@@ -135,10 +135,10 @@ Si lo primero que quieres es probar los ejemplos incluidos en el repositorio, un
 ```console
 CD "samples"
 FILES "*.bas"
-RUN "g-demo.bas"
+RUN "3d-demo.bas"
 ```
 
-Es decir: entra en `samples`, lista los ejemplos disponibles y ejecuta uno. Antes de volver a un ejemplo del manual, usa `NEW` y `CD "/"` como se ha indicado arriba.
+Dentro de `samples`, usa `CAT "3d-*.bas"` para ver los ejemplos de 3D, `CAT "3d-mesh-*.bas"` para los siete ejemplos breves de mallas o `CAT "game-*.bas"` para los juegos. Antes de volver a un ejemplo del manual, usa `NEW` y `CD "/"` como se ha indicado arriba.
 
 Notas rápidas
 - Las palabras clave no dividen identificadores: `printa=8` asigna a `printa`, y `PRINT printa` muestra su valor. Separa las instrucciones de los nombres de variable con un espacio o un tabulador; `PRINT"hola"` sigue siendo válido.
@@ -253,7 +253,7 @@ Edición y presentación
 
 Notas rápidas
 - THEN/ELSE admiten números de línea, etiquetas del ámbito actual e instrucciones completas.
-- `CONTINUE` pasa al `NEXT` o `WEND` del bucle activo más interno que lo contiene. `NEXT` avanza el contador y comprueba el límite, y `WEND` vuelve a evaluar la condición. La instrucción se usa sin argumentos y requiere un bucle activo de la llamada actual. En `samples/g-cloth.bas`, por ejemplo, `IF WeightA+WeightB=0 THEN CONTINUE` omite una restricción que no requiere corrección.
+- `CONTINUE` pasa al `NEXT` o `WEND` del bucle activo más interno que lo contiene. `NEXT` avanza el contador y comprueba el límite, y `WEND` vuelve a evaluar la condición. La instrucción se usa sin argumentos y requiere un bucle activo de la llamada actual. En `samples/3d-cloth.bas`, por ejemplo, `IF WeightA+WeightB=0 THEN CONTINUE` omite una restricción que no requiere corrección.
 - La forma en bloque se activa cuando `IF ... THEN` está sola en su línea: termina en `END IF` y puede intercalar `ELSEIF`/`ELSE`.
 - `ON ... GOTO/GOSUB` usa índice 1-based; si el índice está fuera de rango no hay salto.
 - `RESUME` repite la instrucción con error; `RESUME NEXT` continúa en la siguiente.
@@ -510,7 +510,7 @@ Ejemplo de expresiones compuestas
 80 MAT PRINT C;D;E
 90 END
 ```
-`C` contiene la media de ambas matrices; `D`, la traspuesta de su suma con 1 añadido a cada elemento; `E`, la identidad multiplicada por 0.5. Hay más ejemplos en `samples/matrix-expressions.bas`. Los ejemplos gráficos `samples/g-animation.bas` y `samples/g-animation2.bas` usan `@` para el sombreado de cada vértice; el primero también lo usa para la proyección de perspectiva.
+`C` contiene la media de ambas matrices; `D`, la traspuesta de su suma con 1 añadido a cada elemento; `E`, la identidad multiplicada por 0.5. Hay más ejemplos en `samples/matrix-expressions.bas`. Los ejemplos gráficos `samples/3d-animation.bas` y `samples/3d-animation2.bas` usan `@` para el sombreado de cada vértice; el primero también lo usa para la proyección de perspectiva.
 
 Ejemplo de división por un array
 
@@ -1030,7 +1030,7 @@ Notas rápidas (trazado)
 + MESHFOG color,inicio,fin | MESHFOG OFF      Niebla según la profundidad.
 + MESHSHADOW SCALE factor                     Ajusta la resolución del próximo mapa de sombras.
 + MESHSHADOW MAP D[,n]                        Guarda la vista de profundidad desde una luz.
-+ MESHSHADOW USE n[,intensidad[,margen]]      Asocia el mapa 1 o 2 a la última luz puntual.
++ MESHSHADOW USE n[,intensidad[,margen]]      Asocia un mapa (1 a 4) a la última luz puntual.
 + MESHSHADOW D,opacidad[,margen] | MESHSHADOW OFF
                                       Aplica la sombra global o libera todos los mapas.
 + TRECTANGLE gscr$,x0,y0,x1,y1[,t] [ALPHA a]
@@ -1099,7 +1099,7 @@ GTRIANGLE: sombreado Gouraud y profundidad
 - Se conserva `INK`. Una ejecución válida deja el cursor gráfico en el último vértice proporcionado `(x2,y2)`, en coordenadas de usuario, incluso si el triángulo queda oculto, es degenerado, está fuera de pantalla o se omite por `q<=0`.
 - Los argumentos y las dimensiones del array se validan antes de escribir el triángulo o actualizar el cursor. Un tipo o unas dimensiones de array incorrectos, o un argumento numérico no finito, producen un error sin dibujar parcialmente el triángulo.
 
-Los ejemplos ejecutables de `samples/` avanzan progresivamente: `g-cube-gouraud.bas` muestra colores interpolados y profundidad, `g-cube-light.bas` añade iluminación por vértices controlada con el ratón y `g-knot-light.bas` ilumina una malla curva generada matemáticamente. `g-shadow.bas` proyecta la sombra de un arco con `GMESH` y `MESHSHADOW`. Mueve la luz con el ratón y pulsa Q para comparar cuatro resoluciones del mapa de sombras. En `samples/historical/`, el antiguo `g-shadow.bas` calcula la sombra en BASIC sobre una cuadrícula uniforme y `g-shadow-adaptive.bas` ahorra cálculos agrupando las celdas que quedan fuera de la sombra.
+Los ejemplos ejecutables de `samples/` avanzan progresivamente: `3d-cube-gouraud.bas` muestra colores interpolados y profundidad, `3d-cube-light.bas` añade iluminación por vértices controlada con el ratón y `3d-knot-light.bas` ilumina una malla curva generada matemáticamente. `3d-shadow.bas` proyecta la sombra de un arco con `GMESH` y `MESHSHADOW`. Mueve la luz con el ratón y pulsa Q para comparar cuatro resoluciones del mapa de sombras. En `samples/historical/`, el antiguo `g-shadow.bas` calcula la sombra en BASIC sobre una cuadrícula uniforme y `g-shadow-adaptive.bas` ahorra cálculos agrupando las celdas que quedan fuera de la sombra.
 
 Ejemplo (el segundo triángulo tiene mayor `q` y cubre al primero donde se solapan)
 ```basic
@@ -1148,15 +1148,19 @@ Sin el color transparente final opcional, las formas afines reciben 13 argumento
 - Si algún vértice tiene `q<=0`, se omite la primitiva completa, incluidas ambas mitades del cuadrilátero. El recorte contra el plano cercano sigue siendo responsabilidad del programa. Se dibujan ambos órdenes de vértices; se ignoran `MASK` y `PENWIDTH` y se conserva `INK`.
 - Todos los argumentos, la textura y el tipo y dimensiones de pantalla completa del array se validan antes de escribir color/profundidad o cambiar el cursor. Incluso el cuarto vértice del cuadrilátero se valida antes de dibujar sus mitades. Los argumentos numéricos no finitos producen un error. Una llamada válida deja el cursor gráfico en el último vértice proporcionado, aunque no se dibuje ningún píxel.
 
-`samples/g-cube-tquad.bas` lee sus ocho vértices y las conexiones de sus seis caras de `DATA`. Usa `q=1/Z3` tras la proyección y borra el buffer de profundidad en cada fotograma. Pulsa T para alternar entre `TMESH` y seis llamadas a `TQUAD`, y C para alternar el límite de 60 FPS.
+`samples/3d-cube-tquad.bas` lee sus ocho vértices y las conexiones de sus seis caras de `DATA`. Usa `q=1/Z3` tras la proyección y borra el buffer de profundidad en cada fotograma. Pulsa T para alternar entre `TMESH` y seis llamadas a `TQUAD`, y C para alternar el límite de 60 FPS.
 
 `samples/g-tunnel-tquad.bas` usa dos anillos límite y 48 paredes `TQUAD` con corrección de perspectiva nativa, con profundidad inversa proporcional al radio proyectado de cada anillo. Así elimina las subdivisiones a lo largo de la profundidad del túnel; los segmentos angulares siguen siendo necesarios para representar su forma cilíndrica. Su mapeado cilíndrico sustituye al anterior mapeado UV radial logarítmico.
 
-`samples/g-cube-textured-light.bas` empieza con un cubo texturado en pausa y una luz puntual cercana, con fuerte atenuación por distancia y poca luz ambiente. Mueve el ratón para comparar los cuatro valores de brillo señalados en los vértices de la cara más visible; F cambia a iluminación amplia y V alterna esos indicadores. ESPACIO reanuda o pausa el giro. Pulsa 1 para texturas en perspectiva sin modular, 2 para iluminación, T para alternar cuadriláteros nativos y parejas de triángulos, G para la aleta Gouraud que comparte el buffer de profundidad, M para animar la luz, C para alternar el límite de FPS y ESC para salir. Continúa los ejemplos `g-cube-tquad.bas` y `g-cube-light.bas`.
+`samples/3d-cube-textured-light.bas` empieza con un cubo texturado en pausa y una luz puntual cercana, con fuerte atenuación por distancia y poca luz ambiente. Mueve el ratón para comparar los cuatro valores de brillo señalados en los vértices de la cara más visible; F cambia a iluminación amplia y V alterna esos indicadores. ESPACIO reanuda o pausa el giro. Pulsa 1 para texturas en perspectiva sin modular, 2 para iluminación, T para alternar cuadriláteros nativos y parejas de triángulos, G para la aleta Gouraud que comparte el buffer de profundidad, M para animar la luz, C para alternar el límite de FPS y ESC para salir. Continúa los ejemplos `3d-cube-tquad.bas` y `3d-cube-light.bas`.
 
-`samples/g-texture-transparent.bas` crea una sola reja con fondo magenta mediante `SPRITE$` para una comparación 2D compacta sobre un damero. Cuatro columnas muestran `TRECTANGLE` con UV automáticas, `TRECTANGLE` con UV explícitas que repiten la textura, `TTRIANGLE` y `TQUAD`. Dos filas comparan llamadas opacas con llamadas que añaden el color final `6` (magenta), dejando ver el fondo por los huecos de la reja. ESC sale. Para texturas en perspectiva y profundidad compartida, continúa con `samples/g-cube-transparent.bas`.
+`samples/g-texture-transparent.bas` crea una sola reja con fondo magenta mediante `SPRITE$` para una comparación 2D compacta sobre un damero. Cuatro columnas muestran `TRECTANGLE` con UV automáticas, `TRECTANGLE` con UV explícitas que repiten la textura, `TTRIANGLE` y `TQUAD`. Dos filas comparan llamadas opacas con llamadas que añaden el color final `6` (magenta), dejando ver el fondo por los huecos de la reja. ESC sale. Para texturas en perspectiva y profundidad compartida, continúa con `samples/3d-cube-transparent.bas`.
 
-`samples/g-dungeon.bas` y `samples/g-dungeon-cpc.bas` usan una textura sin iluminar para el suelo y otra para el techo. Una malla de baldosas fijas en el mundo utiliza la luz de las antorchas precalculada en sus vértices, de modo que las zonas cálidas permanecen en su sitio al caminar o girar. Solo un parpadeo suave ligado al tiempo modifica su brillo. `TQUAD` resuelve la perspectiva y la interpolación RGB; las baldosas que cruzan el plano cercano recortan sus triángulos originales por separado, conservando el mismo campo de luz. Q ajusta la resolución de las paredes mientras la malla de iluminación permanece fija. Las paredes y la ocultación de objetos conservan su trazado de rayos existente.
+`samples/game-dungeon.bas` dibuja el laberinto con `TMESH ... SCENE`. Arranca en LIVE con hasta cuatro mapas de sombras al 25 % de la anchura y la altura de la pantalla. Las luces se mueven con las llamas, así que el juego recalcula los mapas activos en cada fotograma. Pulsa L para pasar por FLAT (iluminación uniforme), COLOR (antorchas que parpadean y un farol que se mueve contigo), SHADOWS (reutiliza los mapas de sombras) y volver a LIVE. Pulsa Q para cambiar la escala de los mapas (100 %, 75 %, 50 % o 25 %).
+
+En LIVE y SHADOWS, las antorchas visibles tienen prioridad al repartir los mapas de `MESHSHADOW`. El juego comprueba el campo de visión de la cámara y traza una línea hasta cada llama cercana para detectar si una pared o la puerta cerrada la ocultan. Si queda un mapa libre, una antorcha fuera de pantalla también puede proyectar sombra. Cuando una antorcha cede su mapa a otra, el juego desvanece la sombra anterior y aumenta poco a poco la intensidad de la nueva. La función `FNShadowBlend` y el procedimiento `updateShadow` controlan esta transición (BLEND).
+
+El original `samples/historical/game-dungeon.bas` y la versión con sonido CPC `samples/game-dungeon-cpc.bas` usan `TQUAD` para el suelo y el techo y trazado de rayos para las paredes.
 
 Mallas indexadas con profundidad compartida
 
@@ -1219,7 +1223,7 @@ Límites del modelo y posiciones en pantalla
 
 Sustituye la línea 130 del ejemplo anterior por estas líneas para comprobar si el triángulo de la derecha puede verse y marcar su parte superior.
 
-```basic
+```text
 130 MESHPOSE 2,0,0,RX,RY,RZ
 132 DIM B(1,2) : MESHBOUNDS V,B SCENE
 133 IF MESHVISIBLE(B) THEN TMESH TEX$,D,V,F,UV SCENE
@@ -1228,9 +1232,9 @@ Sustituye la línea 130 del ejemplo anterior por estas líneas para comprobar si
 138 IF Q>0 THEN CIRCLE SX,SY,5,RGB(255,235,130)
 ```
 
-En `samples/g-cube-mesh.bas`, `MESHPROJECT` proyecta una sola vez los vértices del `FTRIANGLE` fijo. Usar `MESHPOSE 0,0,0,0,0,0` antes de `GLINE ... SCENE` mantiene fija la línea mientras gira el cubo. Ambos comparten el buffer de profundidad del cubo. L y T permiten ocultarlos o mostrarlos. Con 1, 2 y 3 se cambia de tipo de malla y con ESPACIO se pausa el giro. Mueve la luz con el ratón.
+En `samples/3d-cube-mesh.bas`, `MESHPROJECT` proyecta una sola vez los vértices del `FTRIANGLE` fijo. Usar `MESHPOSE 0,0,0,0,0,0` antes de `GLINE ... SCENE` mantiene fija la línea mientras gira el cubo. Ambos comparten el buffer de profundidad del cubo. L y T permiten ocultarlos o mostrarlos. Con 1, 2 y 3 se cambia de tipo de malla y con ESPACIO se pausa el giro. Mueve la luz con el ratón.
 
-Para una malla curva generada matemáticamente, `samples/g-knot-light.bas` dibuja el nudo con `GMESH D,V,F SCENE`. La versión histórica, `samples/historical/g-knot-light-original.bas`, proyecta los vértices en BASIC y permite pulsar T para comparar `GMESH` con el bucle de `GTRIANGLE`. En ambas versiones, C alterna el límite de 60 FPS.
+Para una malla curva generada matemáticamente, `samples/3d-knot-light.bas` dibuja el nudo con `GMESH D,V,F SCENE`. La versión histórica, `samples/historical/g-knot-light-original.bas`, proyecta los vértices en BASIC y permite pulsar T para comparar `GMESH` con el bucle de `GTRIANGLE`. En ambas versiones, C alterna el límite de 60 FPS.
 
 Selección de objetos y niebla
 
@@ -1241,9 +1245,13 @@ Selección de objetos y niebla
 
 Sombras de una lámpara
 
-Orienta `MESHCAMERA` desde la lámpara hacia la escena, dibuja los objetos que proyectan sombra y usa `MESHSHADOW MAP D` para guardar la cámara y una copia del buffer de profundidad. El mapa cubre una sola vista desde la lámpara. Actualízalo cuando se muevan la lámpara o esos objetos. Si solo se mueve el observador, puedes reutilizarlo.
+En `samples/3d-shadow.bas`, el arco proyecta sombra sobre sí mismo y sobre el suelo. Basta con un solo `MESHSHADOW USE 1` para las dos mallas. AVL BASIC ajusta automáticamente el margen de profundidad a la inclinación de cada triángulo respecto a la luz y a la resolución del mapa.
 
-Borra el fotograma, coloca la cámara del observador y dibuja la escena. Aplica `MESHSHADOW D,opacidad[,margen]` una vez antes de añadir texto. La opacidad va de 0 a 1. Un pequeño margen de profundidad no negativo (por defecto .02) ayuda a evitar que una superficie se haga sombra a sí misma. La sombra oscurece el color final, incluida la aportación de la niebla y de las otras luces. Conserva la profundidad y los identificadores. `MESHSHADOW OFF` libera todos los mapas de sombras.
+- Coloca `MESHCAMERA` en la posición de la lámpara. Dibuja los objetos que proyectan sombra y guarda esa vista con `MESHSHADOW MAP D,1`. El mapa contiene una copia de la profundidad, así que ya puedes reutilizar `D`.
+- Usa `MESHSHADOW USE 1` para asociar el mapa a la luz puntual definida con `MESHLIGHT`. La asociación se mantiene para las siguientes mallas con `SCENE`.
+- Coloca la cámara del observador, borra la imagen y la profundidad con `CLG OFFSCREEN : MAT D=0` y dibuja la escena completa.
+
+Si solo se mueve el observador, reutiliza el mapa. Vuelve a generarlo cuando se mueva la lámpara o cambie lo que se ve desde ella.
 
 En este ejemplo un cuadrado pequeño proyecta su sombra sobre otro mayor. En el centro de la imagen se detecta el identificador 7.
 
@@ -1252,12 +1260,12 @@ En este ejemplo un cuadrado pequeño proyecta su sombra sobre otro mayor. En el 
 20 DIM D(WIDTH-1,HEIGHT-1),V(3,2),F(0,3),C(0,2)
 30 MAT READ V,F,C : MESHLIGHT 2,2,4,.4,.85,.02
 40 MESHCAMERA 2,2,4,0,0,0,320
-50 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D
+50 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D,1
+55 MESHSHADOW USE 1
 60 MESHCAMERA 0,0,5,0,0,0,440
 70 CLG OFFSCREEN : MAT D=0
 80 MESHID 0 : MESHPOSE 0,0,0,0,0,0,2 : FMESH D,V,F,C SCENE
 90 MESHID 7 : C(0,1)=100 : GOSUB 200
-100 MESHSHADOW D,.55
 110 INK RGB(255,255,255) : LOCATE 2,2 : GPRINT "ID = ";MESHPICK(WIDTH/2,HEIGHT/2)
 120 FRAME : PAUSE 3000 : SCREEN CLOSE : END
 200 MESHPOSE 0,0,1,0,0,0,.5 : FMESH D,V,F,C SCENE : RETURN
@@ -1267,10 +1275,9 @@ En este ejemplo un cuadrado pequeño proyecta su sombra sobre otro mayor. En el 
 
 **Sombras independientes por luz**
 
-Para probar dos luces en el ejemplo anterior, sustituye la línea 50 por este bloque y elimina la línea 100. Donde el cuadrado bloquea la luz roja, llega la azul y viceversa. Si bloquea ambas, queda la luz ambiente.
+Para probar dos luces en el ejemplo anterior, sustituye la línea 55 por este bloque. Donde el cuadrado bloquea la luz roja, llega la azul y viceversa. Si bloquea ambas, queda la luz ambiente.
 
-```basic
-50 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D,1
+```text
 51 MESHCAMERA -2,2,4,0,0,0,320
 52 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D,2
 53 MESHLIGHT 2,2,4,.2,1,.02,.85,RGB(255,30,30)
@@ -1279,13 +1286,15 @@ Para probar dos luces en el ejemplo anterior, sustituye la línea 50 por este bl
 56 MESHSHADOW USE 2
 ```
 
-`MESHSHADOW MAP D,n` guarda una vista por luz en el mapa 1 o 2. La posición de la cámara al guardarlo debe coincidir con la de la luz puntual. Usa `MESHSHADOW USE n` después de `MESHLIGHT` o `MESHLIGHT ADD` para que las siguientes mallas con `SCENE` atenúen solo la aportación de esa luz. La intensidad va de 0 (desvincular) a 1 (sombra completa, valor predeterminado). El margen predeterminado es .02. La luz ambiente, las demás fuentes y la niebla conservan su efecto. `MESHLIGHT SUN` no admite mapas. Al redefinir las luces con `MESHLIGHT` se eliminan las asociaciones y se conservan los mapas para reutilizarlos.
+Puedes guardar hasta cuatro mapas de sombras independientes, numerados del 1 al 4. Cada `MESHSHADOW USE n` asocia el mapa elegido a la luz que acabas de definir con `MESHLIGHT` o `MESHLIGHT ADD`. Por eso aquí hay dos `USE`, uno por lámpara. La posición de cada luz debe coincidir con la de la cámara que guardó su mapa. La sombra atenúa solo esa luz. La luz ambiente, las demás fuentes y la niebla conservan su efecto. `MESHLIGHT SUN` no admite mapas.
+
+Al redefinir las luces con `MESHLIGHT` se conservan los mapas y se eliminan las asociaciones. Repite `USE` para cada luz que tenga mapa. Si solo actualizas el mapa desde la misma posición, la asociación se mantiene. `MESHSHADOW OFF` libera todos los mapas.
 
 **Resolución del mapa de sombras**
 
 Para que la luz roja del ejemplo anterior use un mapa con la mitad de anchura y altura, añade esta línea antes de dibujar el primer objeto desde la lámpara.
 
-```basic
+```text
 45 MESHSHADOW SCALE .5
 ```
 
@@ -1293,9 +1302,22 @@ El mapa de la luz azul se sigue generando a resolución completa. La pantalla, l
 
 `MESHSHADOW SCALE factor` acepta una expresión numérica finita con `0 < factor <= 1`. Usa mallas con `SCENE` para dibujar desde la luz y evita mezclar en esa vista primitivas con coordenadas ya proyectadas. Cada vez que `MESHSHADOW MAP D` o `MESHSHADOW MAP D,n` guarda un mapa correctamente, la escala vuelve a 1. Para repetir la reducción, indica el factor cada vez que generes el mapa. `MESHSHADOW SCALE 1` cancela la reducción pendiente. `MESHSHADOW OFF`, `CLEAR` y `RUN` también restablecen la escala.
 
-En `samples/g-furniture-room-lights.bas`, pulsa 1 o 2 para encender o apagar la lámpara roja o la azul. Pulsa Q para cambiar la resolución de ambos mapas de sombras.
+**Sombras globales**
 
-En `samples/g-furniture-room.bas`, `MESHPICK` identifica el objeto bajo el puntero. Pulsa L o haz clic en la lámpara para encenderla o apagarla. G activa o desactiva la niebla y H hace lo mismo con las sombras. Pulsa Q para cambiar la resolución del mapa de sombras. Mantén pulsado el botón del ratón sobre el sillón y muévelo con WASD. El programa comprueba las colisiones con `MESHBOUNDS` y actualiza el mapa de sombras tras cada movimiento.
+Para oscurecer la imagen terminada, guarda la vista de la lámpara con `MESHSHADOW MAP D` sin número. Dibuja la escena desde la cámara del observador y aplica `MESHSHADOW D,opacidad` una vez antes de añadir texto. La opacidad va de 0 a 1. Se oscurece el color final, incluida la aportación de las demás luces y de la niebla. Se conservan la profundidad y los identificadores.
+
+**Ajustes avanzados**
+
+- Con `MESHSHADOW USE n` normalmente basta. La intensidad opcional va de 0 (desvincular el mapa) a 1 (sombra completa, valor predeterminado). Por ejemplo, `MESHSHADOW USE 1,.5` reduce a la mitad la intensidad de la sombra.
+- El margen de profundidad debe ser no negativo y su valor predeterminado es .02. En `MESHSHADOW USE n,intensidad,margen` es un mínimo que AVL BASIC aumenta donde hace falta. En `MESHSHADOW D,opacidad,margen` es fijo. Si aparecen bandas en una superficie iluminada, prueba a aumentarlo un poco. Si la sombra se separa del objeto o desaparecen detalles de contacto, redúcelo.
+
+**Ejemplos de la habitación**
+
+En `samples/3d-furniture-room-lights.bas`, pulsa 1 o 2 para encender o apagar la lámpara roja o la azul. Pulsa Q para cambiar la resolución de ambos mapas de sombras.
+
+En `samples/3d-furniture-room.bas`, `MESHPICK` identifica el objeto bajo el puntero. Pulsa L o haz clic en la lámpara para encenderla o apagarla. G activa o desactiva la niebla y H hace lo mismo con las sombras. Pulsa Q para cambiar la resolución del mapa de sombras. Mantén pulsado el botón del ratón sobre el sillón y muévelo con WASD. El programa comprueba las colisiones con `MESHBOUNDS`. Si mueves el sillón con la lámpara apagada o las sombras desactivadas, el programa espera a que ambas vuelvan a estar activas para actualizar el mapa.
+
+Fíjate en la sombra del cactus sobre la mesa y pulsa M para comparar las dos técnicas. PER LIGHT usa `MESHSHADOW USE 1` para atenuar solo la luz de la lámpara. La mesa sigue recibiendo luz de día. GLOBAL aplica `MESHSHADOW D,.26,.05` a la escena ya dibujada y oscurece también la luz de día en las zonas de sombra. El margen fijo de .05 reduce las bandas sobre la mesa al bajar la resolución del mapa.
 
 6.4 Colores
 
@@ -2289,7 +2311,7 @@ Notas
 - `PACK` incluye las bibliotecas declaradas con `IMPORT` y verifica las referencias conocidas contra los ficheros seleccionados para el paquete. Si falta un fichero obligatorio, se cancela la exportación. Las rutas calculadas durante la ejecución generan avisos. Prueba esos recorridos en el programa empaquetado antes de distribuirlo.
 - Las escrituras del programa empaquetado usan las rutas declaradas con `PERSIST` bajo `%LOCALAPPDATA%\AVL BASIC\id-del-juego`. Conserva el mismo `ID` entre versiones para mantener los datos del jugador. Al incluir una carpeta se omiten sus ficheros persistentes. Para distribuir un fichero inicial, añádelo explícitamente con `INCLUDE`. La lectura usa primero la copia del jugador y, si todavía no existe, la copia inicial incluida.
 
-+ PACK "samples/g-dustline.bas" TO "Dustline.exe" INCLUDE "assets/dustline/" PERSIST "g-dustline-best.csv" ID "avl-basic.dustline" GUI
++ PACK "samples/game-dustline.bas" TO "Dustline.exe" INCLUDE "assets/dustline/" PERSIST "g-dustline-best.csv" ID "avl-basic.dustline" GUI
 
 10. Funciones integradas
 
@@ -2458,7 +2480,7 @@ durante la ejecución la omite, sin redefinir la rutina ni ejecutar su cuerpo.
   de las definiciones. Las expresiones de las funciones y los límites de arrays
   `LOCAL` solo se evalúan al llamar a la rutina.
 - El programa principal puede aparecer primero y terminar con `END`, seguido de
-  sus rutinas. `samples/routines.bas` muestra las tres formas de definición.
+  sus rutinas. `samples/game-dustline.bas` muestra las tres formas de definición.
 - Las definiciones se pueden editar o eliminar; el catálogo se reconstruye a partir
   del código actual antes de ejecutar. `CONT` reutiliza el catálogo del programa
   detenido; editar el programa almacenado invalida `CONT` como de costumbre.

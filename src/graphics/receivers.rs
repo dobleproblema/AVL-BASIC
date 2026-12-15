@@ -4,60 +4,141 @@
 use super::*;
 
 type Rgb = [f64; 3];
-pub(crate) type SurfaceLight = [Rgb; 4];
-type Views = [Option<LightView>; 2];
+type Coefficients = [Rgb; 3];
+type Views = [Option<LightView>];
 
 pub(super) struct Receiver<'a> {
-    maps: [Option<&'a LightView>; 2],
+    first: light_map::ShadowPlane<'a>,
+    second: Option<light_map::ShadowPlane<'a>>,
     flat_base: Rgb,
-    // States 1, 2 and 3 (respectively one, the other or both sources blocked).
-    // Express each smooth color as A + v*qB*(B-A) + w*qC*(C-A), with
-    // v and w already divided by the pixel q. Constant channels then stay exact.
-    alternatives: [[Rgb; 3]; 3],
+    // Interpolate an alternative as A + v*qB*(B-A) + w*qC*(C-A).
+    alternatives: [Coefficients; 3],
+    extra: Option<Box<Extra<'a>>>,
+}
+
+// Pay for the larger palettes only on triangles reached by three or four lights.
+struct Extra<'a> {
+    third: light_map::ShadowPlane<'a>,
+    fourth: Option<light_map::ShadowPlane<'a>>,
+    alternatives: [Coefficients; 12],
 }
 
 impl<'a> Receiver<'a> {
-    fn new(
-        views: &'a Views,
-        xyz: [[f64; 3]; 3],
-        light: [SurfaceLight; 3],
-        flat: bool,
-    ) -> Option<Self> {
-        let maps: [_; 2] = std::array::from_fn(|i| {
-            views[i].as_ref().filter(|view| {
-                light
-                    .iter()
-                    .any(|rgb| rgb[0] != rgb[1 << i] || rgb[1 << (1 - i)] != rgb[3])
-                    && view.may_shadow(xyz)
-            })
-        });
-        if maps.iter().all(Option::is_none) {
-            return None;
+    fn new(views: &'a Views, xyz: [[f64; 3]; 3], light: [&[Rgb]; 3], flat: bool) -> Option<Self> {
+        // Compact both the projectors and their bit positions. Degenerate
+        // diffuse terms and lights that cannot shadow this triangle disappear.
+        debug_assert!(views.len() <= 4);
+        let mut maps = [None; 4];
+        let mut bits = [0; 4];
+        let mut count = 0;
+        for (i, view) in views.iter().enumerate() {
+            let Some(view) = view else { continue };
+            let bit = 1 << i;
+            let affects_color = light.iter().any(|rgb| {
+                rgb.chunks_exact(bit * 2)
+                    .any(|chunk| chunk[..bit] != chunk[bit..])
+            });
+            if affects_color {
+                if let Some(plane) = view.receiver(xyz) {
+                    maps[count] = Some(plane);
+                    bits[count] = bit;
+                    count += 1;
+                }
+            }
         }
-        let alternatives = std::array::from_fn(|state| {
+        let first = maps[0]?;
+        let coefficients = |mask: usize| {
+            let index = (if mask & 1 != 0 { bits[0] } else { 0 })
+                | (if mask & 2 != 0 { bits[1] } else { 0 })
+                | (if mask & 4 != 0 { bits[2] } else { 0 })
+                | (if mask & 8 != 0 { bits[3] } else { 0 });
             std::array::from_fn(|vertex| {
-                let rgb = light[vertex][state + 1];
+                let rgb = light[vertex][index];
                 if flat || vertex == 0 {
                     rgb
                 } else {
-                    let origin = light[0][state + 1];
+                    let origin = light[0][index];
                     std::array::from_fn(|i| (rgb[i] - origin[i]) * xyz[vertex][2])
                 }
             })
+        };
+        let extra = maps[2].map(|third| {
+            Box::new(Extra {
+                third,
+                fourth: maps[3],
+                alternatives: std::array::from_fn(|i| coefficients(i + 4)),
+            })
         });
         Some(Self {
-            maps,
-            alternatives,
+            first,
+            second: maps[1],
+            alternatives: std::array::from_fn(|i| coefficients(i + 1)),
             flat_base: light[0][0],
+            extra,
         })
+    }
+
+    // Resolve the high two bits first. A fully lit or occluded pair needs
+    // only one row of the palette. Preserve the low-to-high order of blends.
+    #[inline(always)]
+    fn shade_extra(
+        &self,
+        extra: &Extra<'_>,
+        x: usize,
+        y: usize,
+        q: f64,
+        lit: Rgb,
+        weights: impl FnOnce() -> Rgb,
+        flat: bool,
+    ) -> Rgb {
+        let [a, b] = self.coverage(x, y, q);
+        let px = x as f64 + 0.5;
+        let py = y as f64 + 0.5;
+        let c = extra.third.coverage(px, py, q);
+        let d = extra.fourth.as_ref().map_or(0.0, |p| p.coverage(px, py, q));
+        if a == 0. && b == 0. && c == 0. && d == 0. {
+            return lit;
+        }
+        let [_, v, w] = weights();
+        let sample = |state: usize| {
+            if state == 0 {
+                return lit;
+            }
+            let [p, r, s] = if state < 4 {
+                self.alternatives[state - 1]
+            } else {
+                extra.alternatives[state - 4]
+            };
+            if flat {
+                p
+            } else {
+                std::array::from_fn(|i| p[i] + v * r[i] + w * s[i])
+            }
+        };
+        let row = |hi| combine(a, b, sample(hi), |i| sample(hi + i + 1));
+        if c == 0.0 && d == 0.0 {
+            return row(0);
+        }
+        if c == 1.0 && d == 1.0 {
+            return row(12);
+        }
+        if c == 1.0 && d == 0.0 {
+            return row(4);
+        }
+        if c == 0.0 && d == 1.0 {
+            return row(8);
+        }
+        combine(c, d, row(0), |i| row((i + 1) * 4))
     }
 
     #[inline(always)]
     fn coverage(&self, x: usize, y: usize, q: f64) -> [f64; 2] {
         let px = x as f64 + 0.5;
         let py = y as f64 + 0.5;
-        let sample = |view: Option<&LightView>| view.map_or(0.0, |v| v.coverage(px, py, q));
-        [sample(self.maps[0]), sample(self.maps[1])]
+        [
+            self.first.coverage(px, py, q),
+            self.second.as_ref().map_or(0.0, |v| v.coverage(px, py, q)),
+        ]
     }
 
     #[inline(always)]
@@ -76,15 +157,60 @@ impl<'a> Receiver<'a> {
         graphics: &mut impl bands::Target,
         row: usize,
         y: usize,
+        x: usize,
+        last: usize,
+        q: f64,
+        step: f64,
+        lit: u32,
+    ) -> bool {
+        if let Some(extra) = &self.extra {
+            let mut wrote = false;
+            let mut depth = q;
+            for i in x..=last {
+                let cell = graphics.depth(i, y);
+                if depth > 0.0 && depth.is_finite() && depth_wins(depth, *cell) {
+                    let rgb =
+                        self.shade_extra(extra, i, y, depth, self.flat_base, || [0.; 3], true);
+                    *cell = depth;
+                    graphics.write_depth_pixel(row + i, rounded_rgb(rgb), depth);
+                    wrote = true;
+                }
+                depth += step;
+            }
+            return wrote;
+        }
+        if let Some(second) = &self.second {
+            self.draw_span(
+                graphics,
+                row,
+                y,
+                x,
+                last,
+                q,
+                step,
+                lit,
+                [&self.first, second],
+            )
+        } else {
+            self.draw_span(graphics, row, y, x, last, q, step, lit, [&self.first])
+        }
+    }
+
+    fn draw_span<const N: usize>(
+        &self,
+        graphics: &mut impl bands::Target,
+        row: usize,
+        y: usize,
         mut x: usize,
         last: usize,
         mut q: f64,
         step: f64,
         lit: u32,
+        maps: [&light_map::ShadowPlane<'_>; N],
     ) -> bool {
         let mut wrote = false;
         let py = y as f64 + 0.5;
-        let mut pending = [None; 2];
+        let mut pending = [None; N];
         let mut until = x;
         let mut constant = None;
         while x <= last {
@@ -94,23 +220,22 @@ impl<'a> Receiver<'a> {
                 if x >= until {
                     until = (x + 32).min(last + 1);
                     let end = until - 1;
-                    pending = self.maps.map(|map| match map {
-                        None => Some(0.0),
-                        Some(view) if end - x >= 7 => {
+                    pending = if end - x >= 7 {
+                        maps.map(|view| {
                             view.span(px, py, q, end as f64 + 0.5, q + (end - x) as f64 * step)
-                        }
-                        _ => None,
-                    });
-                    constant = match pending {
-                        [Some(a), Some(b)] => Some(self.flat_color(a, b, lit)),
+                        })
+                    } else {
+                        [None; N]
+                    };
+                    constant = match (pending[0], if N == 2 { pending[1] } else { Some(0.0) }) {
+                        (Some(a), Some(b)) => Some(self.flat_color(a, b, lit)),
                         _ => None,
                     };
                 }
                 let color = constant.unwrap_or_else(|| {
-                    let [a, b] = std::array::from_fn(|i| {
-                        pending[i].unwrap_or_else(|| self.maps[i].unwrap().coverage(px, py, q))
-                    });
-                    self.flat_color(a, b, lit)
+                    let sample =
+                        |i: usize| pending[i].unwrap_or_else(|| maps[i].coverage(px, py, q));
+                    self.flat_color(sample(0), if N == 2 { sample(1) } else { 0.0 }, lit)
                 });
                 *depth_cell = q;
                 graphics.write_depth_pixel(row + x, color, q);
@@ -131,6 +256,9 @@ impl<'a> Receiver<'a> {
         lit: Rgb,
         weights: impl FnOnce() -> Rgb,
     ) -> Rgb {
+        if let Some(extra) = &self.extra {
+            return self.shade_extra(extra, x, y, q, lit, weights, false);
+        }
         let [a, b] = self.coverage(x, y, q);
         if a == 0.0 && b == 0.0 {
             return lit;
@@ -149,7 +277,9 @@ impl<'a> Receiver<'a> {
 fn combine(a: f64, b: f64, base: Rgb, alt: impl Fn(usize) -> Rgb) -> Rgb {
     let mix = |x: Rgb, y: Rgb, t: f64| std::array::from_fn(|i| x[i] + (y[i] - x[i]) * t);
     if b == 0.0 {
-        return if a == 1.0 {
+        return if a == 0.0 {
+            base
+        } else if a == 1.0 {
             alt(0)
         } else {
             mix(base, alt(0), a)
@@ -185,23 +315,31 @@ enum Triangle {
 pub(crate) struct ReceiverMesh<'a> {
     views: &'a Views,
     triangles: Vec<(Triangle, Option<Receiver<'a>>)>,
+    extent: bands::Extent,
     endpoint: Option<(f64, f64)>,
 }
 
 impl<'a> ReceiverMesh<'a> {
-    pub(crate) fn new(views: &'a Views) -> Self {
-        Self {
+    pub(crate) fn new(views: &'a Views, triangle_count: usize) -> BasicResult<Self> {
+        let mut triangles = Vec::new();
+        // Avoid recopying large receivers as the mesh grows. Bound the initial
+        // allocation since clipping can also discard most of a large model.
+        triangles
+            .try_reserve_exact(triangle_count.min(1024))
+            .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
+        Ok(Self {
             views,
-            triangles: Vec::new(),
+            triangles,
+            extent: bands::Extent::default(),
             endpoint: None,
-        }
+        })
     }
 
     pub(crate) fn push_flat(
         &mut self,
         graphics: &Graphics,
         positions: [[f64; 3]; 3],
-        colors: SurfaceLight,
+        colors: &[Rgb],
     ) -> BasicResult<()> {
         self.endpoint = Some((positions[2][0], positions[2][1]));
         let mapped = graphics.map_depth_vertices(positions)?;
@@ -212,36 +350,39 @@ impl<'a> ReceiverMesh<'a> {
         self.push(Triangle::Flat(raster, rounded_rgb(colors[0])), receiver)
     }
 
-    // Clipped attributes are XYZ, UV, and four RGB triplets.
+    // Transform only XYZ and UV. Palettes were validated during lighting.
     pub(crate) fn push_smooth(
         &mut self,
         graphics: &Graphics,
-        vertices: [[f64; 17]; 3],
+        vertices: [[f64; 5]; 3],
+        colors: [&[Rgb]; 3],
         textured: bool,
     ) -> BasicResult<()> {
         self.endpoint = Some((vertices[2][0], vertices[2][1]));
         let mapped = graphics.map_depth_vertices(vertices)?;
         let xyz = mapped.map(|v| [v[0], v[1], v[2]]);
         let triangle = if textured {
-            let points = mapped.map(|v| [v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]]);
+            let points = std::array::from_fn(|i| {
+                let [x, y, q, u, v] = mapped[i];
+                let [r, g, b] = colors[i][0];
+                [x, y, q, u, v, r, g, b]
+            });
             let Some(raster) = graphics.prepare_perspective_texture::<true>(points)? else {
                 return Ok(());
             };
             let white = points.iter().all(|v| v[5..] == [255.0; 3]);
             Triangle::Texture(PreparedPerspectiveTextureTriangle { raster, white })
         } else {
-            let points = mapped.map(|v| [v[0], v[1], v[2], v[5], v[6], v[7]]);
+            let points = std::array::from_fn(|i| {
+                let [x, y, q, _, _] = mapped[i];
+                let [r, g, b] = colors[i][0];
+                [x, y, q, r, g, b]
+            });
             let Some(raster) = graphics.prepare_gouraud_raster(points)? else {
                 return Ok(());
             };
             Triangle::Smooth(raster)
         };
-        let colors = mapped.map(|v| {
-            std::array::from_fn(|i| {
-                let k = 5 + 3 * i;
-                [v[k], v[k + 1], v[k + 2]]
-            })
-        });
         let receiver = Receiver::new(self.views, xyz, colors, false);
         self.push(triangle, receiver)
     }
@@ -250,12 +391,13 @@ impl<'a> ReceiverMesh<'a> {
         self.triangles
             .try_reserve(1)
             .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
+        triangle.extend(&mut self.extent);
         self.triangles.push((triangle, receiver));
         Ok(())
     }
 
     pub(crate) fn draw(
-        self,
+        mut self,
         graphics: &mut Graphics,
         texture: Option<(&Texture, bool)>,
         depth: &mut [f64],
@@ -263,10 +405,7 @@ impl<'a> ReceiverMesh<'a> {
         height: usize,
     ) -> BasicResult<()> {
         graphics.validate_depth_buffer(depth, width, height)?;
-        let mut extent = bands::Extent::default();
-        for (tri, _) in &self.triangles {
-            tri.extend(&mut extent);
-        }
+        let extent = std::mem::take(&mut self.extent);
         if !extent.draw(graphics, depth, bands::SHADOW, |band| {
             self.paint(band, texture)
         }) {

@@ -454,13 +454,13 @@
 4600 ' Original PCM assets, loaded once; channel 1 music, 2 steps, 3-5 events
 4610 DEF SUB loadAudio
 4620   AUDIO ON : Music=1 : Muted=0
-4630   AUDIO LOAD 1,"assets/audio/dungeon/lantern-path-loop.wav"
-4640   AUDIO LOAD 2,"assets/audio/dungeon/step-stone-a.wav"
-4650   AUDIO LOAD 3,"assets/audio/dungeon/step-stone-b.wav"
-4660   AUDIO LOAD 4,"assets/audio/dungeon/key-chime.wav"
-4670   AUDIO LOAD 5,"assets/audio/dungeon/gate-open.wav"
-4680   AUDIO LOAD 6,"assets/audio/dungeon/victory-fanfare.wav"
-4690   AUDIO LOAD 7,"assets/audio/dungeon/gate-locked.wav"
+4630   AUDIO LOAD 1,"../assets/audio/dungeon/lantern-path-loop.wav"
+4640   AUDIO LOAD 2,"../assets/audio/dungeon/step-stone-a.wav"
+4650   AUDIO LOAD 3,"../assets/audio/dungeon/step-stone-b.wav"
+4660   AUDIO LOAD 4,"../assets/audio/dungeon/key-chime.wav"
+4670   AUDIO LOAD 5,"../assets/audio/dungeon/gate-open.wav"
+4680   AUDIO LOAD 6,"../assets/audio/dungeon/victory-fanfare.wav"
+4690   AUDIO LOAD 7,"../assets/audio/dungeon/gate-locked.wav"
 4700 SUBEND
 4710 ' Distance-driven alternating footsteps; pressing against a wall is silent
 4720 DEF SUB updateFootsteps

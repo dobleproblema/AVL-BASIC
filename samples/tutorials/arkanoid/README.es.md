@@ -82,4 +82,4 @@ Fíjate en el segundo `HITTEST`. Esta vez cambiamos solo X y mantenemos la altur
 
 ## Abre ahora el Arkanoid completo
 
-En [g-arkanoid.bas](../../g-arkanoid.bas), busca primero la línea **1470**. Ya conoces esa pregunta sobre la próxima posición de la pelota y ya sabes qué hacer con el número que devuelve. Luego mira las líneas **1250–1280**. El juego completo guarda y repone los trocitos de fondo que había bajo la pala y la pelota. Así puede moverlas sobre un decorado sin borrar la escena entera en cada fotograma.
+En [game-arkanoid.bas](../../game-arkanoid.bas), busca primero la línea **1470**. Ya conoces esa pregunta sobre la próxima posición de la pelota y ya sabes qué hacer con el número que devuelve. Luego mira las líneas **1250–1280**. El juego completo guarda y repone los trocitos de fondo que había bajo la pala y la pelota. Así puede moverlas sobre un decorado sin borrar la escena entera en cada fotograma.

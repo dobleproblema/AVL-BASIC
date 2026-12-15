@@ -2798,7 +2798,7 @@ pub struct Interpreter {
     pub graphics: Graphics,
     active_mesh_scene: ActiveMeshScene,
     mesh_shadow_map: Option<MeshShadowMap>,
-    mesh_light_maps: [Option<std::sync::Arc<crate::graphics::LightMap>>; 2],
+    mesh_light_maps: [Option<std::sync::Arc<crate::graphics::LightMap>>; mesh_ops::SHADOW_SLOTS],
     graphics_window: Option<GraphicsWindow>,
     graphics_fullscreen_requested: bool,
     graphics_sync_enabled: bool,
@@ -2939,7 +2939,7 @@ impl Interpreter {
             graphics: Graphics::default(),
             active_mesh_scene: ActiveMeshScene::default(),
             mesh_shadow_map: None,
-            mesh_light_maps: [None, None],
+            mesh_light_maps: Default::default(),
             graphics_window: None,
             graphics_fullscreen_requested: false,
             graphics_sync_enabled: false,
@@ -4441,7 +4441,7 @@ impl Interpreter {
         self.reset_audio();
         self.active_mesh_scene = ActiveMeshScene::default();
         self.mesh_shadow_map = None;
-        self.mesh_light_maps = [None, None];
+        self.mesh_light_maps = Default::default();
         self.graphics.reset_mesh_effects();
         self.numeric_variables.clear();
         self.string_variables.clear();
@@ -6066,7 +6066,7 @@ impl Interpreter {
                 self.reset_audio();
                 self.active_mesh_scene = ActiveMeshScene::default();
                 self.mesh_shadow_map = None;
-                self.mesh_light_maps = [None, None];
+                self.mesh_light_maps = Default::default();
                 self.graphics.reset_mesh_effects();
                 for name in self.immediate_functions.keys() {
                     self.functions.remove(name);

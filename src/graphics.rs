@@ -8,9 +8,10 @@ mod gscr;
 mod light_map;
 pub(crate) use light_map::{shadow_region, LightMap, LightView};
 mod bands;
+pub(crate) use bands::prepare_lighting;
 mod receivers;
 mod workers;
-pub(crate) use receivers::{ReceiverMesh, SurfaceLight};
+pub(crate) use receivers::ReceiverMesh;
 mod mesh_effects;
 mod shadows;
 use gscr::{parse_rgb as parse_gscr, Encoding, Image};
@@ -2230,7 +2231,13 @@ impl Graphics {
         &self,
         vertices: [[f64; V]; N],
     ) -> BasicResult<[[f64; V]; N]> {
-        if vertices.iter().flatten().any(|value| !value.is_finite()) {
+        // Check the whole batch without a branch per attribute. Shadow
+        // receivers carry many attributes, normally all finite.
+        if !vertices
+            .as_flattened()
+            .iter()
+            .fold(true, |valid, v| valid & v.is_finite())
+        {
             return Err(BasicError::new(ErrorCode::InvalidArgument));
         }
         let vertices = vertices.map(|mut vertex| {

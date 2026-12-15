@@ -116,7 +116,7 @@ impl Interpreter {
             CompiledMeshShadow::Off => {
                 self.active_mesh_scene.shadow_scale = None;
                 self.mesh_shadow_map = None;
-                self.mesh_light_maps = [None, None];
+                self.mesh_light_maps = Default::default();
                 if let Some(light) = &mut self.active_mesh_scene.light {
                     light.clear_shadows();
                 }
@@ -216,7 +216,12 @@ impl Interpreter {
             self.mesh_light_maps[slot] = Some(std::sync::Arc::new(map));
         } else {
             self.mesh_shadow_map = Some(MeshShadowMap::capture(
-                camera, focal, viewport, depth, height,
+                self.mesh_shadow_map.as_mut(),
+                camera,
+                focal,
+                viewport,
+                depth,
+                height,
             )?);
         }
         self.active_mesh_scene.shadow_scale = None;
@@ -224,11 +229,13 @@ impl Interpreter {
     }
 
     fn light_map_slot(&mut self, value: &CompiledNumberExpr) -> BasicResult<usize> {
-        match value.eval(self)? {
-            1.0 => Ok(0),
-            2.0 => Ok(1),
-            _ => Err(BasicError::new(ErrorCode::InvalidArgument)
-                .with_detail("MESHSHADOW slot must be 1 or 2.")),
+        let slot = value.eval(self)?;
+        if (1.0..=SHADOW_SLOTS as f64).contains(&slot) && slot.fract() == 0.0 {
+            Ok(slot as usize - 1)
+        } else {
+            Err(BasicError::new(ErrorCode::InvalidArgument).with_detail(format!(
+                "MESHSHADOW slot must be an integer from 1 to {SHADOW_SLOTS}."
+            )))
         }
     }
 
@@ -262,6 +269,7 @@ fn check_light_position(eye: [f64; 3], position: [f64; 3]) -> BasicResult<()> {
 
 impl MeshShadowMap {
     fn capture(
+        previous: Option<&mut Self>,
         camera: Camera,
         focal: [f64; 2],
         viewport: [usize; 4],
@@ -284,18 +292,24 @@ impl MeshShadowMap {
         map.bounds = bounds;
         map.stride = top - bottom + 1;
         // The cropped rectangle is a subset of a validated depth buffer.
-        map.depth
-            .try_reserve_exact((right - left + 1) * map.stride)
+        let count = (right - left + 1) * map.stride;
+        // Reserve before taking the old buffer. A failed MAP must leave the
+        // previous shadow usable, even if the new capture is larger.
+        let storage = previous.unwrap_or(&mut map);
+        storage
+            .depth
+            .try_reserve_exact(count.saturating_sub(storage.depth.len()))
             .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
+        let mut pixels = std::mem::take(&mut storage.depth);
+        pixels.clear();
         if map.stride == height {
-            map.depth
-                .extend_from_slice(&depth[left * height..(right + 1) * height]);
+            pixels.extend_from_slice(&depth[left * height..(right + 1) * height]);
         } else {
             for x in left..=right {
-                map.depth
-                    .extend_from_slice(&depth[x * height + bottom..=x * height + top]);
+                pixels.extend_from_slice(&depth[x * height + bottom..=x * height + top]);
             }
         }
+        map.depth = pixels;
         Ok(map)
     }
 
@@ -350,8 +364,9 @@ impl MeshShadowMap {
             return 0.0;
         }
         // Bilinearly filter four depth *comparisons*, never the depths themselves.
-        let u = (u - 0.5).clamp(left as f64, right as f64);
-        let v = (v - 0.5).clamp(bottom as f64, top as f64);
+        // The last row and column are already repeated by dv and du below.
+        let u = (u - 0.5).max(left as f64);
+        let v = (v - 0.5).max(bottom as f64);
         // The viewport uses 32-bit coordinates. Keep the fractional
         // weights in double precision even on a 64-bit target.
         let x = u as u32;
@@ -362,13 +377,18 @@ impl MeshShadowMap {
         let first = (x - left) * self.stride + y - bottom;
         let du = if x < right { self.stride } else { 0 };
         let dv = usize::from(y < top);
-        let blocked = |i| f64::from(u8::from(self.depth[i] * z > q));
-        let column = |i| {
-            let a = blocked(i);
-            a + (blocked(i + dv) - a) * ty
-        };
-        let a = column(first);
-        let b = column(first + du);
+        let blocked = |i| self.depth[i] * z > q;
+        let a = blocked(first);
+        let b = blocked(first + dv);
+        let c = blocked(first + du);
+        let d = blocked(first + du + dv);
+        // Nearly every filter lies fully inside or outside a shadow.
+        if (a == b) & (a == c) & (a == d) {
+            return f64::from(u8::from(a));
+        }
+        let [a, b, c, d] = [a, b, c, d].map(|hit| f64::from(u8::from(hit)));
+        let a = a + (b - a) * ty;
+        let b = c + (d - c) * ty;
         a + (b - a) * tx
     }
 }
@@ -378,17 +398,44 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recaptured_global_map_filters_all_16_patterns_and_clamps_at_edges() {
+        let camera = Camera::new([0., 0., 5., 0., 0., 0., 32., 0.1, 0.], [32., 16.]).unwrap();
+        let mut map = None;
+        for mask in 0u8..16 {
+            // Keep a full 2x2 map, including the samples tied with the receiver.
+            let bits: [f64; 4] = std::array::from_fn(|i| f64::from((mask >> i) & 1));
+            let depth = bits.map(|bit| 0.25 + 0.5 * bit);
+            let next =
+                MeshShadowMap::capture(map.as_mut(), camera, [32.; 2], [0, 1, 0, 1], &depth, 2)
+                    .unwrap();
+            let [a, b, c, d] = bits;
+            for u in [0., 0.5, 0.75, 1.25, 1.5, 1.875] {
+                for v in [0., 0.5, 0.625, 1., 1.5, 1.75] {
+                    let x = (u - 0.5_f64).clamp(0., 1.);
+                    let y = (v - 0.5_f64).clamp(0., 1.);
+                    let expected = (1. - x) * ((1. - y) * a + y * b) + x * ((1. - y) * c + y * d);
+                    assert_eq!(next.coverage(u, v, 1., 0.25), expected);
+                }
+            }
+            map = Some(next);
+        }
+    }
+
+    #[test]
     fn global_map_stores_only_the_caster_and_filter_halo() {
         let camera = Camera::new([0., 0., 5., 0., 0., 0., 32., 0.1, 0.], [32., 16.]).unwrap();
         let mut depth = vec![0.; 64 * 32];
         depth[11 * 32 + 17] = 0.5;
         depth[62 * 32 + 18] = 1.; // Outside the captured viewport.
-        let map = MeshShadowMap::capture(camera, [32.; 2], [4, 59, 2, 30], &depth, 32).unwrap();
+        let mut map =
+            MeshShadowMap::capture(None, camera, [32.; 2], [4, 59, 2, 30], &depth, 32).unwrap();
         assert_eq!(map.bounds, [10, 12, 16, 18]);
         assert_eq!(map.depth.len(), 9);
         assert_eq!(map.depth[4], 0.5);
         depth[11 * 32 + 17] = 0.;
-        let empty = MeshShadowMap::capture(camera, [32.; 2], [4, 59, 2, 30], &depth, 32).unwrap();
+        let empty =
+            MeshShadowMap::capture(Some(&mut map), camera, [32.; 2], [4, 59, 2, 30], &depth, 32)
+                .unwrap();
         assert!(empty.depth.is_empty());
     }
 }

@@ -1,7 +1,7 @@
 # Crystal Siege structures
 
 These CSV resources contain the constructions used by
-[`g-crystal.bas`](../../g-crystal.bas):
+[`game-crystal.bas`](../../game-crystal.bas):
 
 | Construction | Resource | Nodes | Links | Panels |
 |---|---|---:|---:|---:|

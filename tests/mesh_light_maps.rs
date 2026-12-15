@@ -78,11 +78,13 @@ fn validates_map_and_point_light_before_changing_a_binding() {
     for source in [
         "MESHSHADOW MAP D,0",
         "MESHSHADOW MAP D,1.5",
-        "MESHSHADOW MAP D,3",
+        "MESHSHADOW MAP D,5",
         "MESHSHADOW USE 2",
         "MESHSHADOW USE 0",
         "MESHSHADOW USE 1.5",
         "MESHSHADOW USE 3",
+        "MESHSHADOW USE 4",
+        "MESHSHADOW USE 5",
         "MESHSHADOW USE INF",
         "MESHSHADOW USE 1,-.01",
         "MESHSHADOW USE 1,1.01",
@@ -115,12 +117,12 @@ fn validates_map_and_point_light_before_changing_a_binding() {
 }
 
 #[test]
-fn off_clear_and_run_release_both_light_maps_and_the_legacy_map() {
+fn off_clear_and_run_release_all_light_maps_and_the_legacy_map() {
     for reset in ["MESHSHADOW OFF", "CLEAR", "RUN"] {
         let mut vm = Interpreter::new();
         run(
             &mut vm,
-            &format!("{CANVAS}:{CAMERA}:MESHSHADOW MAP D:MESHSHADOW MAP D,1:MESHSHADOW MAP D,2:{LIGHT}:MESHSHADOW USE 1"),
+            &format!("{CANVAS}:{CAMERA}:MESHSHADOW MAP D:FOR I=1 TO 4:MESHSHADOW MAP D,I:NEXT I:{LIGHT}:MESHSHADOW USE 4"),
         );
         if reset == "RUN" {
             vm.program.load_text("10 END").unwrap();
@@ -137,8 +139,9 @@ fn off_clear_and_run_release_both_light_maps_and_the_legacy_map() {
         }
         run(&mut vm, CAMERA);
         run(&mut vm, LIGHT);
-        invalid(&mut vm, "MESHSHADOW USE 1");
-        invalid(&mut vm, "MESHSHADOW USE 2");
+        for i in 1..=4 {
+            invalid(&mut vm, &format!("MESHSHADOW USE {i}"));
+        }
         invalid(&mut vm, "MESHSHADOW D,1");
     }
 }
@@ -175,8 +178,156 @@ fn center(image: &[u32], x: usize) -> u32 {
     image[640 * (479 - 240) + x]
 }
 
+#[test]
+fn four_maps_attenuate_only_their_own_light_in_all_sixteen_combinations() {
+    let mut vm = Interpreter::new();
+    run(&mut vm, CANVAS);
+    run(&mut vm, QUAD);
+    run(&mut vm, CAMERA);
+    run(&mut vm, "MESHPOSE 0,0,0,0,0,0:MESHFOG RGB(40,100,60),2,8");
+    // Shuffle the slots and keep every map nonempty. The receiver is at
+    // depth 5, so only samples with inverse depth .5 block its light.
+    let lamps = [(3, 2, 0.75), (1, 4, 0.5), (4, 3, 0.25), (2, 7, 0.125)];
+    for mask in 0..16 {
+        let mut actual = String::new();
+        let mut expected = String::new();
+        for (i, (slot, tint, power)) in lamps.into_iter().enumerate() {
+            let blocked = mask & (1 << i) != 0;
+            let depth = if blocked { ".5" } else { ".01" };
+            run(&mut vm, &format!("MAT D={depth}:MESHSHADOW MAP D,{slot}"));
+            let command = if i == 0 {
+                "MESHLIGHT 0,0,5,.2,"
+            } else {
+                ":MESHLIGHT ADD 0,0,5,"
+            };
+            let suffix = if i == 0 { ",0,.55," } else { ",0," };
+            let reduced = if blocked { power * 0.25 } else { power };
+            actual.push_str(&format!(
+                "{command}{power}{suffix}{tint}:MESHSHADOW USE {slot},.75"
+            ));
+            expected.push_str(&format!("{command}{reduced}{suffix}{tint}"));
+        }
+        for receiver in RECEIVERS {
+            let reference = render(&mut vm, &expected, receiver);
+            let shadowed = render(&mut vm, &actual, receiver);
+            assert!(reference == shadowed, "{receiver} mask={mask:04b}");
+        }
+    }
+}
+
+#[test]
+fn four_half_covered_edges_blend_all_sixteen_states_before_rounding() {
+    let mut vm = Interpreter::new();
+    run(&mut vm, CANVAS);
+    run(&mut vm, QUAD);
+    // All four edges have half a texel of coverage at x=320.5. Clamp
+    // highlights so the result differs from halving the light powers.
+    run(
+        &mut vm,
+        "MESHCAMERA -1.03125,0,5,-1.03125,0,0,80:\
+        FTRIANGLE D,0,0,.25,337,0,.25,337,500,.25:\
+        FOR I=1 TO 4:MESHSHADOW MAP D,I:NEXT I:\
+        MESHCAMERA 0,0,5,0,0,0,80:MESHPOSE 0,0,0,0,0,0",
+    );
+    // Each lamp alone saturates the receiving material. All states are
+    // white (100) except the fully occluded one (20). The mean is 95.
+    let mut lights = "MESHLIGHT -1.03125,0,5,.2,2,0,1:MESHSHADOW USE 1".to_string();
+    for i in 2..=4 {
+        lights.push_str(&format!(
+            ":MESHLIGHT ADD -1.03125,0,5,2,0:MESHSHADOW USE {i}"
+        ));
+    }
+    for receiver in RECEIVERS {
+        let image = render(&mut vm, &lights, receiver);
+        assert_eq!(center(&image, 318), 0x141414, "{receiver}");
+        assert_eq!(center(&image, 320), 0x5f5f5f, "{receiver}");
+        assert_eq!(center(&image, 322), 0x646464, "{receiver}");
+    }
+}
+
+#[test]
+fn sparse_slots_three_and_four_preserve_their_identity_after_rebinding() {
+    let mut vm = Interpreter::new();
+    run(&mut vm, CANVAS);
+    run(&mut vm, QUAD);
+    run(&mut vm, CAMERA);
+    run(
+        &mut vm,
+        "MESHPOSE 0,0,0,0,0,0:MAT D=.5:MESHSHADOW MAP D,4:MAT D=.01:MESHSHADOW MAP D,3",
+    );
+    for receiver in RECEIVERS {
+        let expected = render(
+            &mut vm,
+            "MESHLIGHT 0,0,5,.1,0,0,0,2:MESHLIGHT ADD 0,0,5,.7,0,4",
+            receiver,
+        );
+        let actual = render(&mut vm, "MESHLIGHT 0,0,5,.1,.8,0,0,2:MESHSHADOW USE 4:MESHLIGHT ADD 0,0,5,.7,0,4:MESHSHADOW USE 3", receiver);
+        assert!(expected == actual, "{receiver}");
+    }
+    run(&mut vm, OTHER);
+    invalid(&mut vm, "MESHSHADOW MAP D,3");
+    invalid(&mut vm, "MESHSHADOW MAP D,4");
+    run(&mut vm, "MESHSHADOW USE 3,0:MESHSHADOW MAP D,3");
+    invalid(&mut vm, "MESHSHADOW MAP D,4");
+}
+
 fn number(vm: &mut Interpreter, expr: &str) -> f64 {
     eval_expression(vm, expr).unwrap().as_number().unwrap()
+}
+
+#[test]
+fn grazing_lights_do_not_shadow_their_own_flat_surface_at_any_map_scale() {
+    let mut vm = Interpreter::new();
+    run(&mut vm, CANVAS);
+    run(&mut vm, QUAD);
+    run(&mut vm, "MESHPOSE 0,0,0,0,0,0");
+    // Both lamps see a single plane at a shallow angle, one along X and
+    // the other along Y. A constant .02 bias alone leaves stripes on it.
+    let red = "MESHLIGHT 3,0,.4,.15,3,0,.8,2";
+    let blue = "MESHLIGHT ADD 0,-3,.4,3,0,4";
+    for scale in ["1", ".75", ".5", ".25"] {
+        run(&mut vm, "MESHLIGHT 0,0,0,1,0,0");
+        for (slot, eye) in [(1, "3,0,.4"), (2, "0,-3,.4")] {
+            run(
+                &mut vm,
+                &format!(
+                    "MESHSHADOW SCALE {scale}:MESHCAMERA {eye},0,0,0,80:\
+                     CLG OFFSCREEN:MAT D=0:FMESH D,V,F,C SCENE:MESHSHADOW MAP D,{slot}"
+                ),
+            );
+        }
+        run(&mut vm, CAMERA);
+        for receiver in RECEIVERS {
+            let lit = render(&mut vm, &format!("{red}:{blue}"), receiver);
+            let color = center(&lit, 320);
+            assert!(color >> 16 > 15 && color & 255 > 15);
+            let actual = render(
+                &mut vm,
+                &format!("{red}:MESHSHADOW USE 1:{blue}:MESHSHADOW USE 2"),
+                receiver,
+            );
+            assert!(lit == actual, "{receiver} with scale {scale}");
+        }
+    }
+}
+
+#[test]
+fn one_default_binding_covers_multiple_meshes_after_switching_camera_and_pose() {
+    let mut vm = Interpreter::new();
+    run(&mut vm, CANVAS);
+    run(&mut vm, QUAD);
+    run(&mut vm, CAMERA);
+    run(&mut vm, LIGHT);
+    // Cover the receivers as seen by the light, then reuse D for the viewer.
+    run(&mut vm, "MAT D=.5:MESHSHADOW MAP D,1:MESHSHADOW USE 1");
+    run(&mut vm, "MESHCAMERA 0,0,6,0,0,0,120:MAT D=0:CLG OFFSCREEN");
+    for (x, mesh) in [-3, 0, 3].into_iter().zip(RECEIVERS) {
+        run(&mut vm, &format!("MESHPOSE {x},0,0,0,0,0:{mesh}"));
+    }
+    // The three meshes retain only ambient light (30% of RGB 100).
+    for x in [260, 320, 380] {
+        assert_eq!(center(vm.graphics.buffer(), x), 0x1e1e1e);
+    }
 }
 
 #[test]
@@ -200,7 +351,15 @@ fn each_opaque_caster_removes_only_its_source_before_highlights_and_fog() {
     for receiver in RECEIVERS {
         for fog in ["MESHFOG OFF", "MESHFOG RGB(40,100,60),2,8"] {
             run(&mut vm, fog);
-            for (red, blue) in [(1., 0.), (0., 1.), (1., 1.), (0.5, 1.), (0., 0.)] {
+            for (red, blue) in [
+                (1., 0.),
+                (0., 1.),
+                (0.5, 0.),
+                (0., 0.5),
+                (1., 1.),
+                (0.5, 1.),
+                (0., 0.),
+            ] {
                 let expected = render(
                     &mut vm,
                     &format!(

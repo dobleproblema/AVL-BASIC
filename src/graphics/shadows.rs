@@ -95,15 +95,18 @@ impl Graphics {
             return;
         }
         let rows = top + 1 - bottom;
-        let workers = ((right + 1 - left) * rows / 65_536)
+        let workers = ((right + 1 - left) * rows / 32_768)
             .min(bands::available())
             .max(1);
+        // Keep enough bands to share the expensive shadow edges, without
+        // doubling the scheduling overhead on smaller machines.
+        let band_rows = if workers > 4 { 16 } else { 32 };
+        let workers = workers.min(rows.div_ceil(band_rows));
         let buffer = &mut self.buffer[(height - 1 - top) * width..(height - bottom) * width];
-        const BAND_ROWS: usize = 32;
         let mut jobs: Vec<_> = buffer
-            .chunks_mut(BAND_ROWS * width)
+            .chunks_mut(band_rows * width)
             .enumerate()
-            .map(|(i, pixels)| (top - i * BAND_ROWS, pixels, false))
+            .map(|(i, pixels)| (top - i * band_rows, pixels, false))
             .collect();
         bands::run(&mut jobs, workers, |(last, pixels, wrote)| {
             let top = *last;

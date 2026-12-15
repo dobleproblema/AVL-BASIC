@@ -376,7 +376,7 @@ fn transparent_texture_sample_compares_the_same_four_affine_shapes() {
 
 #[test]
 fn transparent_cube_sample_runs_both_modes_and_reveals_the_far_depth() {
-    let source = include_str!("../../samples/g-cube-transparent.bas")
+    let source = include_str!("../../samples/3d-cube-transparent.bas")
         .replace("MAXFRAMES=0", "MAXFRAMES=2")
         .replace("FIXEDDT=0", "FIXEDDT=1/60")
         .replace("FRAME 60", "FRAME")

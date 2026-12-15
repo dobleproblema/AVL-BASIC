@@ -1,0 +1,25 @@
+10 REM Modified armchair from KayKit Furniture Bits by Kay Lousberg.
+15 IMPORT "lib/furniture-room/armchair-teal.bas" AS Chair
+20 MODE 640 : SCREEN : DEG : MAT BASE 0 : MOUSE ON
+25 DIM D(WIDTH-1,HEIGHT-1),V(0,0),F(0,0),UV(0,0,0),Yaw(2)
+30 CALL Chair.LoadMesh(1,V,F,UV)
+35 TEX$=Chair.FNTexture$(1)
+40 MESHCAMERA -.18,2.4,5,-.18,.64,0,640
+45 MESHLIGHT -1,3,3,.45,1.4,.04
+50 PAPER RGB(243,225,194) : Yaw(1)=20 : Yaw(2)=-20
+55 GOSUB DrawChairs
+60 ON MOUSE LEFTDOWN GOSUB TurnChair
+65 PAUSE 10 : IF KEYDOWN(27)=0 THEN GOTO 65
+70 SCREEN CLOSE : END
+75 TurnChair:
+80 ID=MESHPICK(MOUSEX,MOUSEY) ' The background has ID 0.
+85 IF ID>0 THEN Yaw(ID)=Yaw(ID)+45 : GOSUB DrawChairs
+90 RETURN
+95 DrawChairs:
+100 CLG OFFSCREEN : MAT D=0
+105 MESHID 1 : MESHPOSE -.85,0,.85,0,Yaw(1),0
+110 TMESH TEX$,D,V,F,UV SCENE
+115 MESHID 2 : MESHPOSE .85,0,-.85,0,Yaw(2),0
+120 TMESH TEX$,D,V,F,UV SCENE
+125 MOVE 20,HEIGHT-20 : LABEL "Click a chair to turn it.  Esc exits.",RGB(41,47,63),-1
+130 FRAME : RETURN

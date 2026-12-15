@@ -11,7 +11,7 @@ python samples/obj-to-data/obj_to_data.py path/to/model.obj path/to/model.bas
 Keep the generated library and its PNGs together. The original filenames
 referenced by the OBJ and MTL are resolved from those source files during
 conversion. The generated library loads its PNGs from its own directory.
-The [KayKit cabinet sample](../g-kaykit-cabinet.bas) shows a generated library in use.
+The [KayKit cabinet sample](../3d-kaykit-cabinet.bas) shows a generated library in use.
 
 ```basic
 10 IMPORT "model.bas" AS Model

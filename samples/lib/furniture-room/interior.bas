@@ -1,4 +1,4 @@
-10 REM Static geometry for g-furniture-room.bas. Call after MAT BASE 0.
+10 REM Static geometry for 3d-furniture-room.bas. Call after MAT BASE 0.
 100 DEF SUB LoadDoor(DoorV,DoorF,DoorRGB)
 110 REDIM DoorV(7,2),DoorF(1,3),DoorRGB(1,2)
 120 RESTORE 140 : MAT READ DoorV,DoorF,DoorRGB

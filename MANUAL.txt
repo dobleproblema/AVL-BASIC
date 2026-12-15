@@ -135,10 +135,10 @@ If the first thing you want to do is try the examples included in the repository
 ```console
 CD "samples"
 FILES "*.bas"
-RUN "g-demo.bas"
+RUN "3d-demo.bas"
 ```
 
-That is: enter `samples`, list the available examples, and run one. Before returning to a manual example, use `NEW` and `CD "/"` as described above.
+In `samples`, use `CAT "3d-*.bas"` for 3D examples, `CAT "3d-mesh-*.bas"` for the seven short mesh examples, or `CAT "game-*.bas"` for playable games. Before returning to a manual example, use `NEW` and `CD "/"` as described above.
 
 Quick notes
 - Keywords must not split identifiers: `printa=8` assigns to `printa`, and `PRINT printa` prints it. Separate keywords from variable names with a space or tab; `PRINT"hello"` remains valid.
@@ -253,7 +253,7 @@ Editing and display
 
 Quick notes
 - THEN/ELSE accept line numbers, labels in the current scope, and complete statements.
-- `CONTINUE` goes to the `NEXT` or `WEND` of the innermost active loop containing it. `NEXT` advances the counter and checks its limit, and `WEND` tests the condition again. An enclosing loop in a suspended caller is outside the current call. `CONTINUE` requires an active loop of the current call and takes no arguments. For example, `IF WeightA+WeightB=0 THEN CONTINUE` in `samples/g-cloth.bas` skips a constraint that needs no correction.
+- `CONTINUE` goes to the `NEXT` or `WEND` of the innermost active loop containing it. `NEXT` advances the counter and checks its limit, and `WEND` tests the condition again. An enclosing loop in a suspended caller is outside the current call. `CONTINUE` requires an active loop of the current call and takes no arguments. For example, `IF WeightA+WeightB=0 THEN CONTINUE` in `samples/3d-cloth.bas` skips a constraint that needs no correction.
 - The block form is enabled when `IF ... THEN` appears by itself on its line: it ends with `END IF` and may include `ELSEIF`/`ELSE`.
 - `ON ... GOTO/GOSUB` uses 1-based indexing; if the index is out of range, there is no jump.
 - `RESUME` repeats the statement that caused the error; `RESUME NEXT` continues with the next one.
@@ -510,7 +510,7 @@ Compound expression example
 80 MAT PRINT C;D;E
 90 END
 ```
-`C` contains the mean of both matrices; `D`, the transpose of their sum with 1 added to each element; `E`, the identity multiplied by 0.5. More examples are available in `samples/matrix-expressions.bas`. Both `samples/g-animation.bas` and `samples/g-animation2.bas` use `@` for per-vertex shading; the first also uses it for perspective projection.
+`C` contains the mean of both matrices; `D`, the transpose of their sum with 1 added to each element; `E`, the identity multiplied by 0.5. More examples are available in `samples/matrix-expressions.bas`. Both `samples/3d-animation.bas` and `samples/3d-animation2.bas` use `@` for per-vertex shading; the first also uses it for perspective projection.
 
 Example of division by an array
 
@@ -1017,7 +1017,7 @@ Quick notes (plotting)
 + MESHFOG color,start,end | MESHFOG OFF        Depth fog
 + MESHSHADOW SCALE factor                     Set the resolution of the next shadow map
 + MESHSHADOW MAP D[,slot]                     Save the depth map from a light
-+ MESHSHADOW USE slot[,strength[,bias]]       Attach map 1 or 2 to the last point light
++ MESHSHADOW USE slot[,strength[,bias]]       Attach a map (1 to 4) to the last point light
 + MESHSHADOW D,opacity[,bias] | MESHSHADOW OFF
                                       Apply the global shadow or release all maps
 + TRECTANGLE gscr$,x0,y0,x1,y1[,t] [ALPHA a]
@@ -1086,7 +1086,7 @@ GTRIANGLE: Gouraud shading and depth
 - `INK` is preserved. A valid execution sets the graphics cursor to the supplied last vertex `(x2,y2)` in user coordinates, even when the triangle is occluded, degenerate, offscreen, or skipped because of `q<=0`.
 - Arguments and array shape are validated before triangle writes or cursor updates. A wrong array type or shape, or a non-finite numeric argument, raises an error without partially drawing the triangle.
 
-The runnable examples in `samples/` build on each other: `g-cube-gouraud.bas` shows interpolated colors and depth, `g-cube-light.bas` adds mouse-controlled vertex lighting, and `g-knot-light.bas` lights a procedural curved mesh. `g-shadow.bas` casts the shadow of an arch with `GMESH` and `MESHSHADOW`. Move the light with the mouse and press Q to compare four shadow map resolutions. In `samples/historical/`, the original `g-shadow.bas` calculates shadows in BASIC on a uniform grid and `g-shadow-adaptive.bas` saves work by grouping cells outside the shadow.
+The runnable examples in `samples/` build on each other: `3d-cube-gouraud.bas` shows interpolated colors and depth, `3d-cube-light.bas` adds mouse-controlled vertex lighting, and `3d-knot-light.bas` lights a procedural curved mesh. `3d-shadow.bas` casts the shadow of an arch with `GMESH` and `MESHSHADOW`. Move the light with the mouse and press Q to compare four shadow map resolutions. In `samples/historical/`, the original `g-shadow.bas` calculates shadows in BASIC on a uniform grid and `g-shadow-adaptive.bas` saves work by grouping cells outside the shadow.
 
 Example (the second triangle has greater `q` and covers the first where they overlap)
 ```basic
@@ -1135,15 +1135,19 @@ Without the optional final transparent color, the affine forms take 13 arguments
 - Any vertex with `q<=0` skips the entire primitive, including both halves of a quad. Near-plane clipping remains the program's responsibility. Both vertex orders draw; `MASK` and `PENWIDTH` are ignored, and `INK` is preserved.
 - All arguments, the texture, and the depth array's type and full-screen shape are validated before any color/depth writes or cursor change. Even the fourth vertex of a quad is validated before either half draws. Non-finite numeric arguments raise an error. A valid call leaves the graphics cursor at the last supplied vertex, including when no pixels are drawn.
 
-`samples/g-cube-tquad.bas` reads its eight vertices and six face connections from `DATA`. It uses `q=1/Z3` after projection and clears the depth buffer each frame. Press T to switch between `TMESH` and six `TQUAD` calls, and C to toggle the 60 FPS cap.
+`samples/3d-cube-tquad.bas` reads its eight vertices and six face connections from `DATA`. It uses `q=1/Z3` after projection and clears the depth buffer each frame. Press T to switch between `TMESH` and six `TQUAD` calls, and C to toggle the 60 FPS cap.
 
 `samples/g-tunnel-tquad.bas` uses two boundary rings and 48 native perspective-correct `TQUAD` walls, with inverse depth proportional to each ring's projected radius. This removes subdivisions along the tunnel's depth; angular segments remain necessary to represent its cylindrical shape. Its cylinder mapping replaces the former logarithmic radial UV mapping.
 
-`samples/g-cube-textured-light.bas` starts with a paused textured cube and a nearby point light with strong distance attenuation and low ambient light. Move the mouse to compare the four vertex brightness values shown on the most visible face; F switches to broad lighting and V toggles these markers. SPACE resumes or pauses rotation. Press 1 for unmodulated perspective textures, 2 for lighting, T to switch between native quads and pairs of triangles, G for the Gouraud fin sharing the depth buffer, M to animate the light, C to toggle the frame-rate cap, and ESC to exit. It builds on `g-cube-tquad.bas` and `g-cube-light.bas`.
+`samples/3d-cube-textured-light.bas` starts with a paused textured cube and a nearby point light with strong distance attenuation and low ambient light. Move the mouse to compare the four vertex brightness values shown on the most visible face; F switches to broad lighting and V toggles these markers. SPACE resumes or pauses rotation. Press 1 for unmodulated perspective textures, 2 for lighting, T to switch between native quads and pairs of triangles, G for the Gouraud fin sharing the depth buffer, M to animate the light, C to toggle the frame-rate cap, and ESC to exit. It builds on `3d-cube-tquad.bas` and `3d-cube-light.bas`.
 
-`samples/g-texture-transparent.bas` builds one magenta-backed grille with `SPRITE$` for a compact 2D comparison over a checkerboard. Four columns show `TRECTANGLE` with automatic UVs, `TRECTANGLE` with explicit repeating UVs, `TTRIANGLE`, and `TQUAD`. Two rows compare opaque calls with calls that add final color `6` (magenta), revealing the background through the grille. ESC exits. Continue with `samples/g-cube-transparent.bas` for perspective textures and shared depth.
+`samples/g-texture-transparent.bas` builds one magenta-backed grille with `SPRITE$` for a compact 2D comparison over a checkerboard. Four columns show `TRECTANGLE` with automatic UVs, `TRECTANGLE` with explicit repeating UVs, `TTRIANGLE`, and `TQUAD`. Two rows compare opaque calls with calls that add final color `6` (magenta), revealing the background through the grille. ESC exits. Continue with `samples/3d-cube-transparent.bas` for perspective textures and shared depth.
 
-`samples/g-dungeon.bas` and `samples/g-dungeon-cpc.bas` use one unlit texture for the floor and one for the ceiling. A mesh of fixed world tiles uses torch light precalculated at its vertices, so the warm pools of light stay in place as the camera moves or turns. Only a gentle time-based flicker changes their brightness. Native `TQUAD` supplies perspective correction and RGB interpolation; tiles crossing the near plane have their original triangles clipped separately, preserving the same light field. Q adjusts wall resolution while the lighting mesh stays fixed. Walls and object occlusion retain their existing raycasting path.
+`samples/game-dungeon.bas` draws the maze with `TMESH ... SCENE`. It starts in LIVE with up to four shadow maps, each at 25% of the screen width and height. The lights move with the flames, so the game rebuilds the active maps every frame. Press L to cycle through FLAT (uniform lighting), COLOR (flickering torches and a lantern that moves with you), SHADOWS (cached shadow maps) and back to LIVE. Press Q to change the map scale (100%, 75%, 50% or 25%).
+
+In LIVE and SHADOWS, visible torches have priority when the game assigns `MESHSHADOW` maps. It checks the camera's field of view and traces a line to each nearby flame to see if a wall or the closed gate blocks it. An off-screen torch can still cast a shadow if a map is available. When one torch gives up its map to another, the game fades out the old shadow and gradually fades in the new one. The `FNShadowBlend` function and the `updateShadow` procedure control this transition (BLEND).
+
+The original `samples/historical/game-dungeon.bas` and the CPC sound version `samples/game-dungeon-cpc.bas` use `TQUAD` for the floor and ceiling and raycasting for the walls.
 
 Indexed meshes with shared depth
 
@@ -1206,7 +1210,7 @@ Model bounds and screen positions
 
 Replace line 130 above with these lines to test the right-hand triangle and mark its top.
 
-```basic
+```text
 130 MESHPOSE 2,0,0,RX,RY,RZ
 132 DIM B(1,2) : MESHBOUNDS V,B SCENE
 133 IF MESHVISIBLE(B) THEN TMESH TEX$,D,V,F,UV SCENE
@@ -1215,9 +1219,9 @@ Replace line 130 above with these lines to test the right-hand triangle and mark
 138 IF Q>0 THEN CIRCLE SX,SY,5,RGB(255,235,130)
 ```
 
-In `samples/g-cube-mesh.bas`, `MESHPROJECT` projects the fixed `FTRIANGLE` once. Setting `MESHPOSE 0,0,0,0,0,0` before `GLINE ... SCENE` keeps the line fixed as the cube rotates. Both share the cube's depth buffer. Press L or T to toggle them, 1, 2 or 3 to switch mesh commands, and SPACE to pause rotation. Move the light with the mouse.
+In `samples/3d-cube-mesh.bas`, `MESHPROJECT` projects the fixed `FTRIANGLE` once. Setting `MESHPOSE 0,0,0,0,0,0` before `GLINE ... SCENE` keeps the line fixed as the cube rotates. Both share the cube's depth buffer. Press L or T to toggle them, 1, 2 or 3 to switch mesh commands, and SPACE to pause rotation. Move the light with the mouse.
 
-For a procedural curved mesh, `samples/g-knot-light.bas` draws the knot with `GMESH D,V,F SCENE`. The historical version, `samples/historical/g-knot-light-original.bas`, projects the vertices in BASIC and uses T to compare `GMESH` with the `GTRIANGLE` loop. In both versions, C toggles the 60 FPS cap.
+For a procedural curved mesh, `samples/3d-knot-light.bas` draws the knot with `GMESH D,V,F SCENE`. The historical version, `samples/historical/g-knot-light-original.bas`, projects the vertices in BASIC and uses T to compare `GMESH` with the `GTRIANGLE` loop. In both versions, C toggles the 60 FPS cap.
 
 Picking objects and adding fog
 
@@ -1228,9 +1232,13 @@ Picking objects and adding fog
 
 Shadows from a lamp
 
-Aim `MESHCAMERA` from the lamp at the scene, draw the shadow casters and use `MESHSHADOW MAP D` to save the camera and a copy of the depth buffer. The map covers a single view from the lamp. Rebuild it when the lamp or the casters move. Moving only the viewer lets you reuse it.
+In `samples/3d-shadow.bas`, the arch casts shadows on itself and the floor. A single `MESHSHADOW USE 1` covers both meshes. AVL BASIC automatically adjusts the depth bias to the angle of each triangle relative to the light and the resolution of the shadow map.
 
-Clear the frame, set the viewer's camera and draw the scene. Apply `MESHSHADOW D,opacity[,bias]` once before adding text. Opacity ranges from 0 to 1. A small nonnegative depth tolerance (default .02) helps prevent surfaces from shadowing themselves. The shadow darkens the final color, including fog and light from other sources. It preserves depth and IDs. `MESHSHADOW OFF` releases all shadow maps.
+- Place `MESHCAMERA` at the lamp. Draw the objects that cast shadows and save that view with `MESHSHADOW MAP D,1`. The map holds a copy of the depth values, so you can reuse `D`.
+- Use `MESHSHADOW USE 1` to attach the map to the point light you defined with `MESHLIGHT`. The binding applies to subsequent meshes drawn with `SCENE`.
+- Set the viewer's camera, clear the image and depth with `CLG OFFSCREEN : MAT D=0` and draw the entire scene.
+
+Reuse the map while only the viewer moves. Rebuild it when the lamp moves or the view from the lamp changes.
 
 Here a small square casts a shadow on a larger one. The center of the image reports ID 7.
 
@@ -1239,12 +1247,12 @@ Here a small square casts a shadow on a larger one. The center of the image repo
 20 DIM D(WIDTH-1,HEIGHT-1),V(3,2),F(0,3),C(0,2)
 30 MAT READ V,F,C : MESHLIGHT 2,2,4,.4,.85,.02
 40 MESHCAMERA 2,2,4,0,0,0,320
-50 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D
+50 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D,1
+55 MESHSHADOW USE 1
 60 MESHCAMERA 0,0,5,0,0,0,440
 70 CLG OFFSCREEN : MAT D=0
 80 MESHID 0 : MESHPOSE 0,0,0,0,0,0,2 : FMESH D,V,F,C SCENE
 90 MESHID 7 : C(0,1)=100 : GOSUB 200
-100 MESHSHADOW D,.55
 110 INK RGB(255,255,255) : LOCATE 2,2 : GPRINT "ID = ";MESHPICK(WIDTH/2,HEIGHT/2)
 120 FRAME : PAUSE 3000 : SCREEN CLOSE : END
 200 MESHPOSE 0,0,1,0,0,0,.5 : FMESH D,V,F,C SCENE : RETURN
@@ -1254,10 +1262,9 @@ Here a small square casts a shadow on a larger one. The center of the image repo
 
 **Independent shadows for each light**
 
-To try two lights in the example above, replace line 50 with this block and delete line 100. Where the square blocks the red light, the blue light still reaches the surface and vice versa. Where it blocks both lights, only ambient light remains.
+To try two lights in the example above, replace line 55 with this block. Where the square blocks the red light, the blue light still reaches the surface and vice versa. Where it blocks both lights, only ambient light remains.
 
-```basic
-50 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D,1
+```text
 51 MESHCAMERA -2,2,4,0,0,0,320
 52 CLG OFFSCREEN : MAT D=0 : GOSUB 200 : MESHSHADOW MAP D,2
 53 MESHLIGHT 2,2,4,.2,1,.02,.85,RGB(255,30,30)
@@ -1266,13 +1273,15 @@ To try two lights in the example above, replace line 50 with this block and dele
 56 MESHSHADOW USE 2
 ```
 
-`MESHSHADOW MAP D,slot` saves one view per light in slot 1 or 2. The camera position used to save the map must match the point light's position. Use `MESHSHADOW USE slot` after `MESHLIGHT` or `MESHLIGHT ADD` to attenuate just that light on subsequent meshes drawn with `SCENE`. Strength ranges from 0 (detach) to 1 (full shadow, the default). Bias defaults to .02. Ambient light, other sources and fog retain their effects. `MESHLIGHT SUN` does not accept a map. Redefining the lights with `MESHLIGHT` clears the associations and keeps the maps for reuse.
+You can save up to four independent shadow maps, numbered 1 to 4. Each `MESHSHADOW USE slot` attaches the selected map to the light you just defined with `MESHLIGHT` or `MESHLIGHT ADD`. This example needs two `USE` statements, one per lamp. Each light must be at the camera position used to save its map. The shadow affects only that light. Ambient light, other sources and fog retain their effects. `MESHLIGHT SUN` does not accept a map.
+
+Redefining the lights with `MESHLIGHT` keeps the maps and clears the bindings. Repeat `USE` for each light with a map. Refreshing a map from the same position preserves its binding. `MESHSHADOW OFF` releases all maps.
 
 **Shadow map resolution**
 
 To halve the width and height of the red light's map in the example above, add this line before drawing the first object from the lamp's position.
 
-```basic
+```text
 45 MESHSHADOW SCALE .5
 ```
 
@@ -1280,9 +1289,22 @@ The blue light still uses a full-resolution map. The screen resolution, the dime
 
 `MESHSHADOW SCALE factor` accepts a finite numeric expression with `0 < factor <= 1`. Draw the light's view with `SCENE` meshes and avoid mixing in primitives with preprojected coordinates. Each successful `MESHSHADOW MAP D` or `MESHSHADOW MAP D,slot` restores the default scale of 1. Set the factor each time you rebuild a reduced map. `MESHSHADOW SCALE 1` cancels a pending reduction. `MESHSHADOW OFF`, `CLEAR` and `RUN` also reset the scale.
 
-In `samples/g-furniture-room-lights.bas`, press 1 or 2 to switch the red or blue lamp on or off. Press Q to change the resolution of both shadow maps.
+**Global shadows**
 
-In `samples/g-furniture-room.bas`, `MESHPICK` identifies the object under the mouse. Click the lamp or press L to switch it on or off. G toggles fog and H toggles shadows. Press Q to change the shadow map resolution. Hold the mouse button on the armchair and use WASD to move it. The program checks for collisions with `MESHBOUNDS` and updates the shadow map after each move.
+To darken the finished image, save the lamp's view with `MESHSHADOW MAP D` without a slot number. Draw the scene from the viewer's camera and apply `MESHSHADOW D,opacity` once before adding text. Opacity ranges from 0 to 1. The shadow darkens the final color, including fog and light from other sources. It preserves depth and IDs.
+
+**Advanced settings**
+
+- Usually `MESHSHADOW USE slot` is enough. The optional strength ranges from 0 (detach the map) to 1 (full shadow, the default). For example, `MESHSHADOW USE 1,.5` halves the shadow strength.
+- Depth bias must be nonnegative and defaults to .02. In `MESHSHADOW USE slot,strength,bias` it sets a minimum that AVL BASIC increases where needed. In `MESHSHADOW D,opacity,bias` it stays fixed. If you see stripes on a lit surface, try increasing the bias slightly. If the shadow separates from the object or loses detail at points of contact, reduce it.
+
+**Room examples**
+
+In `samples/3d-furniture-room-lights.bas`, press 1 or 2 to switch the red or blue lamp on or off. Press Q to change the resolution of both shadow maps.
+
+In `samples/3d-furniture-room.bas`, `MESHPICK` identifies the object under the mouse. Click the lamp or press L to switch it on or off. G toggles fog and H toggles shadows. Press Q to change the shadow map resolution. Hold the mouse button on the armchair and use WASD to move it. The program checks for collisions with `MESHBOUNDS`. If you move the armchair with the lamp or shadows off, the program waits until both are on again to update the map.
+
+Watch the shadow of the cactus on the table and press M to compare the two techniques. PER LIGHT uses `MESHSHADOW USE 1` to block only the lamp’s contribution. The tabletop still receives daylight. GLOBAL applies `MESHSHADOW D,.26,.05` to the finished scene, darkening all the light in the shadow, including daylight. The fixed bias of .05 reduces stripes on the tabletop at lower map resolutions.
 
 6.4 Colors
 
@@ -2276,7 +2298,7 @@ Notes
 - `PACK` includes literal `IMPORT` libraries and checks known file references against the files selected for the package. A missing required file blocks export. A path computed at runtime produces a warning, so exercise those paths in the packaged program before sharing it.
 - Packaged writes go to the declared `PERSIST` paths under `%LOCALAPPDATA%\AVL BASIC\game-id`. Keep the same `ID` across versions to retain user data. A folder included in the package skips persistent files. To ship an initial copy, add `INCLUDE` for that specific file. Reads use the player's copy first, then the initial copy if one was included.
 
-+ PACK "samples/g-dustline.bas" TO "Dustline.exe" INCLUDE "assets/dustline/" PERSIST "g-dustline-best.csv" ID "avl-basic.dustline" GUI
++ PACK "samples/game-dustline.bas" TO "Dustline.exe" INCLUDE "assets/dustline/" PERSIST "g-dustline-best.csv" ID "avl-basic.dustline" GUI
 
 10. Built-in functions
 
@@ -2442,7 +2464,7 @@ executing its body.
 - This check runs before program execution and validates the definition structure.
   Function expressions and `LOCAL` array bounds are evaluated only when called.
 - The main program can appear first and end with `END`, followed by its routine
-  definitions. See `samples/routines.bas` for all three definition forms.
+  definitions. See `samples/game-dustline.bas` for all three definition forms.
 - Definitions may be edited or removed; the catalog is rebuilt from the current
   source before execution. `CONT` reuses the stopped program's catalog, and editing
   the stored program invalidates `CONT` as usual.

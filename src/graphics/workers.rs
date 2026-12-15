@@ -24,12 +24,18 @@ fn process_limit() -> Option<usize> {
 }
 
 pub(super) fn available() -> usize {
+    shadow_limit().min(8)
+}
+
+// The more expensive per-pixel shadow filter amortizes additional workers
+// on large triangles. Keep the existing limit for all lighter kernels.
+pub(super) fn shadow_limit() -> usize {
     static COUNT: OnceLock<usize> = OnceLock::new();
     *COUNT.get_or_init(|| {
         let n = std::thread::available_parallelism().map_or(1, usize::from);
         #[cfg(windows)]
         let n = n.min(process_limit().unwrap_or(n));
-        n.clamp(1, 8)
+        n.clamp(1, 16)
     })
 }
 
@@ -70,7 +76,7 @@ impl Drop for Ticket {
 fn pool() -> &'static [mpsc::Sender<Ticket>] {
     static POOL: OnceLock<Vec<mpsc::Sender<Ticket>>> = OnceLock::new();
     POOL.get_or_init(|| {
-        (1..available())
+        (1..shadow_limit())
             .filter_map(|i| {
                 let (tx, rx) = mpsc::channel::<Ticket>();
                 std::thread::Builder::new()

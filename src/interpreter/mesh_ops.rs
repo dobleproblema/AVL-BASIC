@@ -8,6 +8,8 @@ mod settings;
 mod shadows;
 mod visibility;
 
+pub(super) const SHADOW_SLOTS: usize = 4;
+
 pub(super) use effects::CompiledMeshEffect;
 pub(super) use query::CompiledMeshQuery;
 pub(crate) use settings::mesh_light_modifier;
@@ -232,7 +234,7 @@ impl Interpreter {
             return Err(BasicError::new(ErrorCode::InvalidIndex));
         }
         let colors = colors.as_chunks::<3>().0;
-        let prepared = if let Some(scene) = scene {
+        let prepared = if let Some(mut scene) = scene {
             let stride = model_stride(bounds)?;
             if let Some(views) = scene.shadow_views(&self.graphics, &self.mesh_light_maps)? {
                 let mesh = receivers::flat(
@@ -304,7 +306,7 @@ impl Interpreter {
         let blocked = self.begin_mesh_draw()?;
         let (bounds, vertices) = self.numeric_mesh_array(&compiled.vertices)?;
         let faces = self.mesh_faces(&compiled.faces)?;
-        let prepared = if let Some(scene) = scene {
+        let prepared = if let Some(mut scene) = scene {
             if !matches!(bounds, [_, 8]) {
                 return Err(BasicError::new(ErrorCode::InvalidIndex));
             }
@@ -403,7 +405,7 @@ impl Interpreter {
             lighting,
             corners: faces.corners,
         };
-        let prepared = if let Some(scene) = scene {
+        let prepared = if let Some(mut scene) = scene {
             let stride = model_stride(bounds)?;
             if uv.iter().any(|value| !value.is_finite()) {
                 return Err(BasicError::new(ErrorCode::InvalidArgument));

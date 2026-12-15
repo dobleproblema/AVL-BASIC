@@ -111,7 +111,7 @@ fn errors_do_not_consume_the_scale_but_a_successful_numbered_map_does() {
             "{source}"
         );
     }
-    assert!(vm.process_immediate("MESHSHADOW MAP D,3").is_err());
+    assert!(vm.process_immediate("MESHSHADOW MAP D,5").is_err());
     run(&mut vm, CASTER);
     assert_eq!(number(&mut vm, "D(344,240)"), 0.25);
     run(&mut vm, "MESHSHADOW MAP D,1:MAT D=0");

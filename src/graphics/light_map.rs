@@ -1,7 +1,10 @@
 use crate::error::{BasicError, BasicResult, ErrorCode};
 use std::sync::Arc;
 
-const TILE: usize = 8;
+const SMALL_TILE: usize = 4;
+const LARGE_TILE: usize = 8;
+// Relative tolerance for the two projections of a point on the same plane.
+const PLANE_EPS: f64 = 1e-10;
 
 // D(x,y) stores columns contiguously. Test groups of depths without branching
 // on each texel, so the compiler can vectorize the search through empty space.
@@ -74,6 +77,7 @@ pub(crate) struct LightMap {
     offset: [usize; 2],
     stride: usize,
     depth: Vec<f64>,
+    tile_shift: u32,
     tiles_wide: usize,
     ranges: Vec<[f64; 2]>,
     bounds: [f64; 4],
@@ -110,7 +114,7 @@ impl LightMap {
         if last - left >= u32::MAX as usize || top - bottom >= u32::MAX as usize {
             return Err(BasicError::new(ErrorCode::Overflow));
         }
-        let mut map = Self {
+        let map = Self {
             eye,
             axes: [right, up, forward],
             center: [
@@ -123,6 +127,7 @@ impl LightMap {
             offset: [0; 2],
             stride: 0,
             depth: Vec::new(),
+            tile_shift: 0,
             tiles_wide: 0,
             ranges: Vec::new(),
             bounds: [0.; 4],
@@ -130,6 +135,25 @@ impl LightMap {
         let Some([x0, x1, y0, y1]) = shadow_region(depth, height, viewport) else {
             return Ok(map);
         };
+        // Finer tiles reject more work when each texel covers many screen
+        // pixels. Limit their use to small maps to keep the range table in cache.
+        let region = [x0, x1, y0, y1];
+        if (last - left + 1).saturating_mul(top - bottom + 1) <= 65_536 {
+            Self::capture::<SMALL_TILE>(map, previous, depth, height, [left, bottom], region)
+        } else {
+            Self::capture::<LARGE_TILE>(map, previous, depth, height, [left, bottom], region)
+        }
+    }
+
+    fn capture<const TILE: usize>(
+        mut map: Self,
+        previous: Option<&mut Self>,
+        depth: &[f64],
+        height: usize,
+        [left, bottom]: [usize; 2],
+        [x0, x1, y0, y1]: [usize; 4],
+    ) -> BasicResult<Self> {
+        map.tile_shift = TILE.ilog2();
         // Align the crop with the original tile grid. Leave projection and
         // fractional filter weights in the original coordinates and translate
         // only integer indices, so rounding stays identical at shadow edges.
@@ -175,7 +199,7 @@ impl LightMap {
             for ty in 0..tiles_high {
                 let y0 = ty * TILE;
                 let y1 = (y0 + TILE).min(h + 1);
-                // Each lane reduces one row independently. The ninth
+                // Each lane reduces one row independently. The final
                 // texel belongs to the filter halo. All values are non-NaN.
                 let mut lo = f64::INFINITY;
                 let mut hi = 0.0_f64;
@@ -266,6 +290,47 @@ fn component([a, b, c, d]: [f64; 4], x: f64, y: f64, q: f64) -> f64 {
 }
 
 impl LightView {
+    /// A projector can point away from the entire screen. Test its half-spaces
+    /// before generating the lighting palettes. In homogeneous coordinates a
+    /// screen point is a ray from the eye plus a positive multiple of the
+    /// offset between the two cameras. Reject only if both terms lie outside
+    /// the same plane, allowing for rounding near the boundary.
+    pub(crate) fn reaches_screen(&self, width: usize, height: usize) -> bool {
+        let [cx, cy] = self.center;
+        let [u, v, z] = self.rows;
+        let outside = |a: [f64; 4], k: f64, b: [f64; 4], l: f64| {
+            let plane = |i: usize| a[i] * k + b[i] * l;
+            let magnitude = |i: usize| (a[i] * k).abs() + (b[i] * l).abs();
+            if !plane(2).is_finite() || plane(2) >= -1e-9 * magnitude(2) {
+                return false;
+            }
+            let x = if plane(0) > 0.0 {
+                width as f64 - cx
+            } else {
+                -cx
+            };
+            let y = if plane(1) > 0.0 {
+                height as f64 - cy
+            } else {
+                -cy
+            };
+            let tolerance = 1e-9
+                * (1.0
+                    + magnitude(3)
+                    + magnitude(0) * (width as f64 + cx.abs())
+                    + magnitude(1) * (height as f64 + cy.abs()));
+            plane(3) + plane(0) * x + plane(1) * y < -tolerance
+        };
+        let [left, right, bottom, top] = self.map.bounds;
+        let [x, y] = self.map.center;
+        let [fx, fy] = self.map.focal;
+        !outside(z, 1.0, [0.0, 0.0, 1.0, 0.0], -self.map.near)
+            && !outside(u, fx, z, x - left)
+            && !outside(u, -fx, z, right - x)
+            && !outside(v, fy, z, y - bottom)
+            && !outside(v, -fy, z, top - y)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         map: Arc<LightMap>,
@@ -309,65 +374,35 @@ impl LightView {
         ]
     }
 
-    #[inline]
-    pub(crate) fn coverage(&self, x: f64, y: f64, q: f64) -> f64 {
-        let map = &*self.map;
+    fn projected(&self, [x, y, q]: [f64; 3]) -> [f64; 3] {
         let x = x - self.center[0];
         let y = y - self.center[1];
         let z = component(self.rows[2], x, y, q);
-        let test = z - self.bias * q;
-        if !(q > 0.0 && z >= map.near * q && z <= map.far * q && test > 0.0) {
-            return 0.0;
+        if q <= 0.0 || z == 0.0 {
+            return [f64::NAN; 3];
         }
         let [u, v] = self.project(x, y, q, z);
-        let [left, right, bottom, top] = map.bounds;
-        if !(u >= left && u < right && v >= bottom && v < top) {
-            return 0.0;
-        }
-        // Canvas coordinates fit in 32 bits. Going directly from f64 to
-        // unsigned 64-bit indices is considerably slower on x86-64.
-        let ix = u as u32;
-        let iy = v as u32;
-        let x = ix as usize - map.offset[0];
-        let y = iy as usize - map.offset[1];
-        let [lo, hi] = map.ranges[(y / TILE) * map.tiles_wide + x / TILE];
-        if hi * test <= q {
-            return 0.0;
-        }
-        if lo * test > q {
-            return self.strength;
-        }
-
-        // Bilinearly filter comparisons, not depths. The offset of +0.5
-        // in map.center includes both the pixel center and the border.
-        let tx = u - f64::from(ix);
-        let ty = v - f64::from(iy);
-        let index = x * map.stride + y;
-        let samples = &map.depth[index..index + map.stride + 2];
-        let blocked = |i: usize| f64::from(u8::from(samples[i] * test > q));
-        let column = |i| {
-            let a = blocked(i);
-            a + (blocked(i + 1) - a) * ty
-        };
-        let a = column(0);
-        (a + (column(map.stride) - a) * tx) * self.strength
+        [u, v, z / q]
     }
 
-    pub(crate) fn may_shadow(&self, vertices: [[f64; 3]; 3]) -> bool {
-        self.classify::<3, false>(vertices).is_none()
-    }
-
-    /// Return a constant coverage for a horizontal run of pixel centers
-    /// only when the tile depth ranges prove every sample has that value.
-    #[inline]
-    pub(crate) fn span(&self, x: f64, y: f64, q: f64, end_x: f64, end_q: f64) -> Option<f64> {
-        self.classify::<2, true>([[x, y, q], [end_x, y, end_q]])
+    /// Reuse the light-space projections needed for rejection. The slope
+    /// belongs to the geometric face, independent of the shading normals.
+    pub(super) fn receiver(&self, vertices: [[f64; 3]; 3]) -> Option<ShadowPlane<'_>> {
+        let points = vertices.map(|v| self.projected(v));
+        if self.classify::<3, false>(points, 0.0).is_some() {
+            return None;
+        }
+        Some(ShadowPlane {
+            view: self,
+            slope: receiver_slope(points, self.bias),
+        })
     }
 
     #[inline]
     fn classify<const N: usize, const CHECK_DARK: bool>(
         &self,
-        vertices: [[f64; 3]; N],
+        projected: [[f64; 3]; N],
+        reach: f64,
     ) -> Option<f64> {
         let map = &*self.map;
         let [left, right, bottom, top] = map.bounds;
@@ -380,21 +415,13 @@ impl LightView {
         const EPS: f64 = 1e-7;
         let mut low = [f64::INFINITY; 3];
         let mut high = [f64::NEG_INFINITY; 3];
-        for [x, y, q] in vertices {
-            let x = x - self.center[0];
-            let y = y - self.center[1];
-            let z = component(self.rows[2], x, y, q);
-            if q <= 0.0 || z == 0.0 {
-                return None;
-            }
-            let [u, v] = self.project(x, y, q, z);
-            let projected = [u, v, z / q];
+        for point in projected {
             for i in 0..3 {
-                if !projected[i].is_finite() {
+                if !point[i].is_finite() {
                     return None;
                 }
-                low[i] = low[i].min(projected[i]);
-                high[i] = high[i].max(projected[i]);
+                low[i] = low[i].min(point[i]);
+                high[i] = high[i].max(point[i]);
             }
         }
         let farthest = high[2] * (1.0 + EPS);
@@ -412,10 +439,10 @@ impl LightView {
         if x0 > x1 || y0 > y1 {
             return Some(0.0);
         }
-        let tx0 = (x0 as u32 as usize - map.offset[0]) / TILE;
-        let ty0 = (y0 as u32 as usize - map.offset[1]) / TILE;
-        let tx1 = (x1 as u32 as usize - map.offset[0]) / TILE;
-        let ty1 = (y1 as u32 as usize - map.offset[1]) / TILE;
+        let tx0 = (x0 as u32 as usize - map.offset[0]) >> map.tile_shift;
+        let ty0 = (y0 as u32 as usize - map.offset[1]) >> map.tile_shift;
+        let tx1 = (x1 as u32 as usize - map.offset[0]) >> map.tile_shift;
+        let ty1 = (y1 as u32 as usize - map.offset[1]) >> map.tile_shift;
         if CHECK_DARK && (tx1 - tx0 + 1) * (ty1 - ty0 + 1) > 16 {
             return None;
         }
@@ -435,7 +462,7 @@ impl LightView {
             for tx in tx0..=tx1 {
                 let [lo, hi] = map.ranges[row + tx];
                 lit &= hi * (farthest - self.bias) < 1.0;
-                dark &= lo * (nearest - self.bias) > 1.0;
+                dark &= (lo - reach) * (nearest - self.bias) > 1.0 + PLANE_EPS;
                 if !(lit || dark) {
                     return None;
                 }
@@ -445,9 +472,151 @@ impl LightView {
     }
 }
 
+/// Inverse light depth is affine in shadow-map texels. Solve for its two
+/// derivatives once per triangle and light, including scaled shadow maps.
+fn receiver_slope(points: [[f64; 3]; 3], bias: f64) -> [f64; 2] {
+    let [[u, v, z], [u1, v1, z1], [u2, v2, z2]] = points;
+    if !(z > 0.0 && z1 > 0.0 && z2 > 0.0) {
+        return [0.; 2];
+    }
+    let (a, b, c, d) = (u1 - u, v1 - v, u2 - u, v2 - v);
+    let det = a * d - b * c;
+    if det.abs() <= 1e-12 * (a.abs() * d.abs() + b.abs() * c.abs()) {
+        return [0.; 2];
+    }
+    // Factor the common denominator z*z1*z2 out of the differences
+    // 1/z1 - 1/z and 1/z2 - 1/z to use a single division.
+    let r = (z - z1) * z2;
+    let s = (z - z2) * z1;
+    let inv = (det * z * z1 * z2).recip();
+    let du = (r * d - s * b) * inv;
+    let dv = (a * s - c * r) * inv;
+    // When the fixed bias already covers a full texel at the farthest
+    // vertex it covers every tap. Keep the original inner loop in that case.
+    let far = z.max(z1).max(z2);
+    let reach = du.abs() + dv.abs();
+    if reach.is_finite() && reach * far * far > bias {
+        [du, dv]
+    } else {
+        [0.; 2]
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ShadowPlane<'a> {
+    view: &'a LightView,
+    slope: [f64; 2],
+}
+
+impl ShadowPlane<'_> {
+    // All four taps lie within one texel on either axis. Only the fully
+    // shadowed fast path needs widening: the correction can only remove shadow.
+    #[inline]
+    fn reach(&self) -> f64 {
+        self.slope[0].abs() + self.slope[1].abs()
+    }
+
+    /// Only skip a whole span when all four corrected taps agree throughout.
+    pub(super) fn span(&self, x: f64, y: f64, q: f64, end_x: f64, end_q: f64) -> Option<f64> {
+        let points = [[x, y, q], [end_x, y, end_q]].map(|v| self.view.projected(v));
+        self.view.classify::<2, true>(points, self.reach())
+    }
+
+    #[inline]
+    pub(super) fn coverage(&self, x: f64, y: f64, q: f64) -> f64 {
+        let view = self.view;
+        let map = &*view.map;
+        let x = x - view.center[0];
+        let y = y - view.center[1];
+        let z = component(view.rows[2], x, y, q);
+        let test = z - view.bias * q;
+        if !(q > 0.0 && z >= map.near * q && z <= map.far * q && test > 0.0) {
+            return 0.0;
+        }
+        let [u, v] = view.project(x, y, q, z);
+        let [left, right, bottom, top] = map.bounds;
+        if !(u >= left && u < right && v >= bottom && v < top) {
+            return 0.0;
+        }
+        // Canvas coordinates fit in 32 bits. Going directly from f64 to
+        // unsigned 64-bit indices is considerably slower on x86-64.
+        let ix = u as u32;
+        let iy = v as u32;
+        let x = ix as usize - map.offset[0];
+        let y = iy as usize - map.offset[1];
+        let [lo, hi] = map.ranges[(y >> map.tile_shift) * map.tiles_wide + (x >> map.tile_shift)];
+        if hi * test <= q {
+            return 0.0;
+        }
+        let reach = self.reach();
+        if (lo - reach) * test > q * (1.0 + PLANE_EPS) {
+            return view.strength;
+        }
+
+        // Bilinearly filter comparisons, not depths. The offset of +0.5
+        // in map.center includes both the pixel center and the border.
+        let tx = u - f64::from(ix);
+        let ty = v - f64::from(iy);
+        let index = x * map.stride + y;
+        let samples = &map.depth[index..index + map.stride + 2];
+        if reach == 0.0 {
+            let blocked = |i: usize| f64::from(u8::from(samples[i] * test > q));
+            let column = |i| {
+                let a = blocked(i);
+                a + (blocked(i + 1) - a) * ty
+            };
+            let a = column(0);
+            return (a + (column(map.stride) - a) * tx) * view.strength;
+        }
+
+        // q/z is inverse light depth here. At each tap, compare against
+        // the greater of the user's fixed threshold and the depth predicted
+        // by the receiver plane. Multiplication avoids a division per tap.
+        let [du, dv] = self.slope;
+        let delta = -tx * du - ty * dv;
+        // The extra row/column repeats the boundary depth. Use the actual
+        // texel's correction for both taps, not an extrapolation past the edge.
+        let tx = if x == 0 {
+            1.
+        } else if index >= map.depth.len() - 2 * map.stride {
+            0.
+        } else {
+            tx
+        };
+        let ty = if y == 0 {
+            1.
+        } else if y + 2 == map.stride {
+            0.
+        } else {
+            ty
+        };
+        let blocked = |i: usize, correction: f64| {
+            let sample = samples[i];
+            f64::from(u8::from(
+                (sample * test > q) & ((sample - correction) * z > q * (1.0 + PLANE_EPS)),
+            ))
+        };
+        let column = |i, offset| {
+            let a = blocked(i, offset);
+            a + (blocked(i + 1, offset + dv) - a) * ty
+        };
+        let a = column(0, delta);
+        (a + (column(map.stride, delta + du) - a) * tx) * view.strength
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl LightView {
+        fn flat(&self) -> ShadowPlane<'_> {
+            ShadowPlane {
+                view: self,
+                slope: [0.; 2],
+            }
+        }
+    }
 
     const X: [f64; 3] = [1., 0., 0.];
     const Y: [f64; 3] = [0., 1., 0.];
@@ -482,6 +651,112 @@ mod tests {
             0.8,
             0.1,
         )
+    }
+
+    #[test]
+    fn screen_rejection_never_discards_a_visible_projector() {
+        let view = aligned(&[1.; 40 * 32], [2, 36, 1, 29]);
+        let mut rejected = 0;
+        let mut visible = 0;
+        for i in 0..32 {
+            let (s, c) = (std::f64::consts::TAU * i as f64 / 32.).sin_cos();
+            for eye in [[0.; 3], [3.5, 0.1, -3.], [-2., 4., 1.5], [0., -5., -4.]] {
+                let projector = LightView::new(
+                    view.map.clone(),
+                    eye,
+                    [c, 0., -s],
+                    Y,
+                    [s, 0., c],
+                    [18.5, 8.],
+                    [28., 13.],
+                    1.,
+                    0.02,
+                );
+                let kept = projector.reaches_screen(40, 32);
+                rejected += usize::from(!kept);
+                let plane = projector.flat();
+                for q in [0.02, 0.1, 0.2, 0.5, 1., 10.] {
+                    for x in (0..40).step_by(3) {
+                        for y in (0..32).step_by(3) {
+                            if plane.coverage(x as f64 + 0.5, y as f64 + 0.5, q) > 0. {
+                                assert!(kept, "eye={eye:?} angle={i} q={q} x={x} y={y}");
+                                visible += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(rejected > 0 && visible > 0);
+    }
+
+    #[test]
+    fn sloped_receiver_removes_bands_but_keeps_an_independent_blocker() {
+        // The four interpolation taps straddle a surface seen at a grazing
+        // angle. Only one of the four taps contains an actual occluder.
+        let depth_at = |u: f64, v: f64| 0.4 + (u - 16.) * 0.012 - (v - 16.) * 0.008;
+        let mut depth: Vec<_> = (0..32 * 32)
+            .map(|i| depth_at((i / 32) as f64 + 0.5, (i % 32) as f64 + 0.5))
+            .collect();
+        let vertices = [[6., 4.], [29., 11.], [11., 27.]].map(|[u, v]| [u, v, depth_at(u, v)]);
+        for blocker in [false, true] {
+            if blocker {
+                depth[16 * 32 + 15] = 0.6;
+            }
+            let mut view = aligned(&depth, [0, 31, 0, 31]);
+            view.bias = 0.005;
+            assert!(view.flat().coverage(16., 16., 0.4) > 0.2);
+            let plane = view.receiver(vertices).unwrap();
+            let expected = if blocker { 0.2 } else { 0. };
+            assert_eq!(plane.coverage(16., 16., 0.4), expected);
+        }
+    }
+
+    #[test]
+    fn sloped_plane_prevents_incorrect_full_shadow_shortcuts() {
+        let mut view = aligned(&vec![0.41; 32 * 32], [0, 31, 0, 31]);
+        view.bias = 0.005;
+        let plane = view
+            .receiver([[8., 4., 0.4], [28., 14., 0.24], [16., 28., 0.496]])
+            .unwrap();
+        // du = -.012 and dv = .008. At (16,16) the top left tap
+        // lies on the receiver although the whole tile passes the fixed test.
+        assert_eq!(view.flat().span(16., 16., 0.4, 24., 0.304), Some(0.8));
+        assert_eq!(plane.span(16., 16., 0.4, 24., 0.304), None);
+        assert!((plane.coverage(16., 16., 0.4) - 0.6).abs() < 1e-12);
+    }
+
+    #[test]
+    fn sloped_filter_uses_repeated_texel_positions_at_map_edges() {
+        for (u, v, du, dv) in [
+            (0.1, 16., 0.01, 0.),
+            (31.9, 16., -0.01, 0.),
+            (16., 0.1, 0., 0.01),
+            (16., 31.9, 0., -0.01),
+        ] {
+            let depth_at = |x: f64, y: f64| 0.4 + (x - u) * du + (y - v) * dv;
+            let depth: Vec<_> = (0..32 * 32)
+                .map(|i| depth_at((i / 32) as f64 + 0.5, (i % 32) as f64 + 0.5))
+                .collect();
+            let mut view = aligned(&depth, [0, 31, 0, 31]);
+            view.bias = 0.005;
+            let vertices =
+                [[-20., -20.], [64., -20.], [16., 64.]].map(|[x, y]| [x, y, depth_at(x, y)]);
+            assert!(view.flat().coverage(u, v, 0.4) > 0.);
+            assert_eq!(view.receiver(vertices).unwrap().coverage(u, v, 0.4), 0.);
+        }
+    }
+
+    #[test]
+    fn slope_falls_back_for_flat_degenerate_or_unprojectable_planes() {
+        for points in [
+            [[0., 0., 2.], [1., 0., 2.], [0., 1., 2.]],
+            [[0., 0., 1.], [1., 1., 2.], [2., 2., 4.]],
+            [[0., 0., -1.], [1., 0., 2.], [0., 1., 3.]],
+            [[0., 0., f64::NAN], [1., 0., 2.], [0., 1., 3.]],
+        ] {
+            assert_eq!(receiver_slope(points, 0.02), [0.; 2]);
+        }
     }
 
     #[test]
@@ -532,16 +807,16 @@ mod tests {
         d[93 * 32 + 22] = 1.;
         let empty = aligned(&d, viewport);
         assert!(empty.map.is_empty() && empty.map.ranges.is_empty());
-        assert_eq!(empty.coverage(70., 21., 0.2), 0.);
-        assert!(!empty.may_shadow([[70., 21., 0.2]; 3]));
+        assert_eq!(empty.flat().coverage(70., 21., 0.2), 0.);
+        assert!(empty.receiver([[70., 21., 0.2]; 3]).is_none());
         d[70 * 32 + 21] = 0.5;
         let sparse = aligned(&d, viewport);
         assert_eq!(sparse.map.offset, [64, 16]);
-        assert!(sparse.map.depth.len() <= (TILE + 4).pow(2));
-        assert_eq!(sparse.map.ranges.len(), 1);
-        assert_eq!(sparse.coverage(70.5, 21.5, 0.2), 0.8);
-        assert_eq!(sparse.coverage(71., 22., 0.2), 0.2);
-        assert_eq!(sparse.coverage(71.5, 22., 0.2), 0.);
+        assert!(sparse.map.depth.len() <= (SMALL_TILE + 4).pow(2));
+        assert_eq!(sparse.map.ranges.len(), 4);
+        assert_eq!(sparse.flat().coverage(70.5, 21.5, 0.2), 0.8);
+        assert_eq!(sparse.flat().coverage(71., 22., 0.2), 0.2);
+        assert_eq!(sparse.flat().coverage(71.5, 22., 0.2), 0.);
     }
 
     #[test]
@@ -563,14 +838,14 @@ mod tests {
                 let u = x as f64 + 0.5 + i as f64 / 12.;
                 for j in -30..=30 {
                     let v = y as f64 + 0.5 + j as f64 / 11.;
-                    let expected = full.coverage(u, v, 0.2);
-                    assert_eq!(cropped.coverage(u, v, 0.2), expected);
+                    let expected = full.flat().coverage(u, v, 0.2);
+                    assert_eq!(cropped.flat().coverage(u, v, 0.2), expected);
                     if expected > 0. {
-                        assert!(cropped.may_shadow([[u, v, 0.2]; 3]));
+                        assert!(cropped.receiver([[u, v, 0.2]; 3]).is_some());
                     }
-                    if let Some(value) = cropped.span(u, v, 0.2, u + 9., 0.2) {
+                    if let Some(value) = cropped.flat().span(u, v, 0.2, u + 9., 0.2) {
                         for k in 0..=9 {
-                            assert_eq!(value, full.coverage(u + k as f64, v, 0.2));
+                            assert_eq!(value, full.flat().coverage(u + k as f64, v, 0.2));
                         }
                     }
                 }
@@ -585,18 +860,18 @@ mod tests {
         depth[37 * 32 + 29] = 0.5;
         let view = aligned(&depth, [3, 37, 2, 29]);
         depth.fill(0.);
-        assert_eq!(view.coverage(3., 2., 0.1), 0.8);
-        assert_eq!(view.coverage(37.99, 29.99, 0.25), 0.8);
-        assert_eq!(view.coverage(4., 3., 0.25), 0.2);
-        assert_eq!(view.coverage(38., 29., 0.25), 0.);
-        assert_eq!(view.coverage(3., 2., 0.49), 0.);
-        assert_eq!(view.coverage(3., 2., 0.09), 0.);
+        assert_eq!(view.flat().coverage(3., 2., 0.1), 0.8);
+        assert_eq!(view.flat().coverage(37.99, 29.99, 0.25), 0.8);
+        assert_eq!(view.flat().coverage(4., 3., 0.25), 0.2);
+        assert_eq!(view.flat().coverage(38., 29., 0.25), 0.);
+        assert_eq!(view.flat().coverage(3., 2., 0.49), 0.);
+        assert_eq!(view.flat().coverage(3., 2., 0.09), 0.);
         for invalid in [0., -1., f64::INFINITY, f64::NAN] {
-            assert_eq!(view.coverage(3., 2., invalid), 0.);
+            assert_eq!(view.flat().coverage(3., 2., invalid), 0.);
         }
         let single = aligned(&[4.; 32], [0, 0, 3, 3]);
-        assert_eq!(single.coverage(0.5, 3., 2.), 0.8);
-        assert_eq!(single.coverage(0.5, 3., 2.1), 0.);
+        assert_eq!(single.flat().coverage(0.5, 3., 2.), 0.8);
+        assert_eq!(single.flat().coverage(0.5, 3., 2.1), 0.);
     }
 
     #[test]
@@ -608,13 +883,19 @@ mod tests {
         // A caster at (7,7) contributes to filter cells in four tiles.
         for x in [7., 8.] {
             for y in [7., 8.] {
-                assert!(view.may_shadow([[x, y, 0.3]; 3]));
-                assert_eq!(view.coverage(x, y, 0.3), 0.2);
+                assert!(view.receiver([[x, y, 0.3]; 3]).is_some());
+                assert_eq!(view.flat().coverage(x, y, 0.3), 0.2);
             }
         }
-        assert!(!view.may_shadow([[27., 22., 0.4], [36., 25., 0.4], [31., 28., 0.3]]));
-        assert!(!view.may_shadow([[17., 17., 0.2], [20., 21., 0.2], [22., 17., 0.2]]));
-        assert!(view.may_shadow([[1., 1., 0.9], [38., 28., 0.15], [25., 21., 0.1]]));
+        assert!(view
+            .receiver([[27., 22., 0.4], [36., 25., 0.4], [31., 28., 0.3]])
+            .is_none());
+        assert!(view
+            .receiver([[17., 17., 0.2], [20., 21., 0.2], [22., 17., 0.2]])
+            .is_none());
+        assert!(view
+            .receiver([[1., 1., 0.9], [38., 28., 0.15], [25., 21., 0.1]])
+            .is_some());
     }
 
     #[test]
@@ -623,14 +904,14 @@ mod tests {
         depth[..34 * 32].fill(0.8);
         depth[64 * 32..].fill(0.3);
         let view = aligned(&depth, [1, 94, 1, 30]);
-        assert_eq!(view.span(3.5, 5.5, 0.2, 27.5, 0.4), Some(0.8));
-        assert_eq!(view.span(42.5, 5.5, 0.2, 54.5, 0.4), Some(0.));
-        assert_eq!(view.span(4.5, 5.5, 0.2, 35.5, 0.4), None);
-        assert_eq!(view.span(0.5, 5.5, 0.2, 25.5, 0.4), None);
-        assert_eq!(view.span(3.5, 5.5, 0.09, 25.5, 0.4), None);
-        assert_eq!(view.span(71.5, 5.5, 0.2, 93.5, 0.4), None);
-        assert_eq!(view.span(71.5, 5.5, 0.4, 93.5, 0.45), Some(0.));
-        assert_eq!(view.span(1.5, 5.5, 0.02, 25.5, 0.09), Some(0.));
+        assert_eq!(view.flat().span(3.5, 5.5, 0.2, 27.5, 0.4), Some(0.8));
+        assert_eq!(view.flat().span(42.5, 5.5, 0.2, 54.5, 0.4), Some(0.));
+        assert_eq!(view.flat().span(4.5, 5.5, 0.2, 35.5, 0.4), None);
+        assert_eq!(view.flat().span(0.5, 5.5, 0.2, 25.5, 0.4), None);
+        assert_eq!(view.flat().span(3.5, 5.5, 0.09, 25.5, 0.4), None);
+        assert_eq!(view.flat().span(71.5, 5.5, 0.2, 93.5, 0.4), None);
+        assert_eq!(view.flat().span(71.5, 5.5, 0.4, 93.5, 0.45), Some(0.));
+        assert_eq!(view.flat().span(1.5, 5.5, 0.02, 25.5, 0.09), Some(0.));
     }
 
     #[test]
@@ -671,12 +952,13 @@ mod tests {
                 let y = j as f64 + 0.5;
                 let q = 0.06 + (j + 5) as f64 / 80.;
                 let end_q = 0.1 + (i + 30) as f64 / 340.;
-                if let Some(value) = view.span(x, y, q, x + 31., end_q) {
+                if let Some(value) = view.flat().span(x, y, q, x + 31., end_q) {
                     count[usize::from(value > 0.)] += 1;
                     for step in 0..=31 {
                         let t = step as f64 / 31.;
                         assert_eq!(
-                            view.coverage(x + step as f64, y, q + t * (end_q - q)),
+                            view.flat()
+                                .coverage(x + step as f64, y, q + t * (end_q - q)),
                             value
                         );
                     }
@@ -743,17 +1025,22 @@ mod tests {
                     }
                     checked += 1;
                 }
-                assert!((view.coverage(x, y, q) - expected).abs() < 1e-12);
+                assert!((view.flat().coverage(x, y, q) - expected).abs() < 1e-12);
             }
         }
         assert!(checked > 1000);
     }
     #[test]
     fn recapture_writes_all_filter_borders_and_all_tile_ranges() {
-        let (w, h) = (43, 37);
-        let mut depths = vec![0.0; w * h];
         let mut previous = None;
         for variant in 0..6 {
+            // Reuse a slot across both grid sizes and a fully empty map.
+            let (w, h) = if variant % 2 == 0 {
+                (43, 37)
+            } else {
+                (337, 211)
+            };
+            let mut depths = vec![0.0; w * h];
             for x in 0..w {
                 for y in 0..h {
                     let q = if (x * 7 + y + variant) % 13 == 0 {
@@ -799,12 +1086,13 @@ mod tests {
                 }
             }
             for (i, &limits) in map.ranges.iter().enumerate() {
-                let x = (i % map.tiles_wide) * TILE;
-                let y = (i / map.tiles_wide) * TILE;
+                let tile = 1 << map.tile_shift;
+                let x = (i % map.tiles_wide) * tile;
+                let y = (i / map.tiles_wide) * tile;
                 let mut min = f64::INFINITY;
                 let mut max = 0.0_f64;
-                for u in x..=(x + TILE).min(cols - 1) {
-                    for v in y..=(y + TILE).min(stride - 1) {
+                for u in x..=(x + tile).min(cols - 1) {
+                    for v in y..=(y + tile).min(stride - 1) {
                         let d = map.depth[u * stride + v];
                         min = min.min(d);
                         max = max.max(d);

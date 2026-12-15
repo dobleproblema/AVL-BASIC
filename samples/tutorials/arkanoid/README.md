@@ -82,4 +82,4 @@ Notice the second `HITTEST`. This time we try moving only along X, keeping the b
 
 ## Find the same ideas in the full game
 
-Open [g-arkanoid.bas](../../g-arkanoid.bas) at line **1470**. You already know what that `SPRITE HITTEST` is asking and how to use the ID it returns. Then look at lines **1250–1280**. The full game saves and restores the small patches of background under the paddle and ball. That lets them move over a detailed scene without clearing the whole screen each frame.
+Open [game-arkanoid.bas](../../game-arkanoid.bas) at line **1470**. You already know what that `SPRITE HITTEST` is asking and how to use the ID it returns. Then look at lines **1250–1280**. The full game saves and restores the small patches of background under the paddle and ball. That lets them move over a detailed scene without clearing the whole screen each frame.

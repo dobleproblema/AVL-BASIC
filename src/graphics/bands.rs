@@ -19,6 +19,50 @@ pub(super) fn run<T: Send>(items: &mut [T], workers: usize, draw: impl Fn(&mut T
     super::workers::dispatch(workers, worker);
 }
 
+/// Vertex lighting is independent. Reuse the raster workers before the bands
+/// are submitted, and report errors in the same order as a serial pass.
+pub(crate) fn prepare_lighting<T: Copy + Send>(
+    input: &[f64],
+    stride: usize,
+    min_batch: usize,
+    prepare: impl Fn(&[f64]) -> BasicResult<T> + Sync,
+) -> BasicResult<Vec<T>> {
+    let rows = input.chunks_exact(stride);
+    let count = rows.len();
+    let workers = (count / min_batch).min(available());
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(count)
+        .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
+    if workers < 2 {
+        for row in rows {
+            output.push(prepare(row)?);
+        }
+        return Ok(output);
+    }
+    let first = prepare(&input[..stride])?;
+    output.resize(count, first);
+    let chunk = count.div_ceil(workers * 3);
+    let mut jobs: Vec<_> = input[stride..]
+        .chunks(stride * chunk)
+        .zip(output[1..].chunks_mut(chunk))
+        .map(|(src, dest)| (src, dest, Ok(())))
+        .collect();
+    run(&mut jobs, workers, |(src, dest, result)| {
+        *result = src
+            .chunks_exact(stride)
+            .zip(dest.iter_mut())
+            .try_for_each(|(row, point)| {
+                *point = prepare(row)?;
+                Ok(())
+            });
+    });
+    for (_, _, result) in jobs {
+        result?;
+    }
+    Ok(output)
+}
+
 // Full buffers and disjoint row bands share identical interpolation,
 // depth and shading code. No worker holds a mutable reference to Graphics.
 pub(super) trait Target {
@@ -62,6 +106,7 @@ pub(super) struct Band<'a> {
     pub(super) bottom: usize,
     pub(super) top: usize,
     width: usize,
+    left: usize,
     columns: Vec<&'a mut [f64]>,
     buffer: &'a mut [u32],
     ids: Option<&'a mut [u32]>,
@@ -77,7 +122,7 @@ impl Target for Band<'_> {
     }
     #[inline(always)]
     fn depth(&mut self, x: usize, y: usize) -> &mut f64 {
-        &mut self.columns[x][y - self.bottom]
+        &mut self.columns[x - self.left][y - self.bottom]
     }
     #[inline(always)]
     fn write_depth_pixel(&mut self, index: usize, color: u32, q: f64) {
@@ -134,11 +179,15 @@ pub(super) const SHADOW: usize = 12_288;
 pub(super) struct Extent {
     lo: Option<usize>,
     hi: usize,
+    left: usize,
+    right: usize,
     work: usize,
 }
 
 impl Extent {
     pub(super) fn add(&mut self, left: usize, right: usize, bottom: usize, top: usize) {
+        self.left = self.lo.map_or(left, |_| self.left.min(left));
+        self.right = self.right.max(right);
         self.lo = Some(self.lo.map_or(bottom, |lo| lo.min(bottom)));
         self.hi = self.hi.max(top);
         self.work = self
@@ -157,11 +206,24 @@ impl Extent {
             return false;
         };
         let rows = self.hi + 1 - bottom;
-        let workers = available().min(self.work / budget).min(rows / 16);
+        let limit = if budget == SHADOW {
+            workers::shadow_limit()
+        } else {
+            available()
+        };
+        let workers = limit.min(self.work / budget).min(rows / 16);
         if workers < 2 {
             return false;
         }
-        self.draw_bands(graphics, depth, workers, draw);
+        // A row that crosses several penumbrae can cost much more than a
+        // fully lit row. Give the pool more, smaller jobs on large shadows,
+        // so a worker finishing a cheap band can pick up another one.
+        let jobs_per_worker = if budget == SHADOW && workers >= 8 {
+            5
+        } else {
+            2
+        };
+        self.draw_bands(graphics, depth, workers, jobs_per_worker, draw);
         true
     }
 
@@ -170,6 +232,7 @@ impl Extent {
         graphics: &mut Graphics,
         depth: &mut [f64],
         workers: usize,
+        jobs_per_worker: usize,
         draw: impl Fn(&mut Band<'_>) + Sync,
     ) {
         let bottom = self.lo.expect("nonempty triangle bounds");
@@ -178,7 +241,10 @@ impl Extent {
         let height = graphics.height;
         let begin = (height - 1 - self.hi) * width;
         let end = begin + width * rows;
-        let chunk = rows.div_ceil(workers * 2).max(8).next_multiple_of(8);
+        let chunk = rows
+            .div_ceil(workers * jobs_per_worker)
+            .max(8)
+            .next_multiple_of(8);
         let state = &mut graphics.mesh_effects;
         let mut ids = state
             .ids
@@ -193,7 +259,8 @@ impl Extent {
                     bottom: top + 1 - pixels.len() / width,
                     top,
                     width,
-                    columns: Vec::with_capacity(width),
+                    left: self.left,
+                    columns: Vec::with_capacity(self.right + 1 - self.left),
                     buffer: pixels,
                     ids: ids.as_mut().map(|ids| ids.next().unwrap()),
                     id: state.id,
@@ -204,7 +271,10 @@ impl Extent {
             .collect();
         // D(x,y) stores columns bottom to top. Split each column in the
         // opposite order to the framebuffer, without transposing or copying it.
-        for col in depth.chunks_exact_mut(height) {
+        // A small object only touches a fraction of the canvas. Split just
+        // the columns within its clipped horizontal bounds among the workers.
+        let columns = &mut depth[self.left * height..(self.right + 1) * height];
+        for col in columns.chunks_exact_mut(height) {
             for (job, part) in jobs
                 .iter_mut()
                 .zip(col[bottom..=self.hi].rchunks_mut(chunk))

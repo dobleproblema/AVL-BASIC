@@ -508,7 +508,7 @@ fn raytracer_ctrl_c_does_not_poison_subsequent_runs() {
 
     wait_for_line(&rx, "Ready", Duration::from_secs(5));
     stdin
-        .write_all(b"CD \"samples\"\nRUN \"g-raytracer.bas\"\n")
+        .write_all(b"CD \"samples\"\nRUN \"3d-raytracer.bas\"\n")
         .unwrap();
 
     let hwnd = wait_for_graphics_window(child.child.id(), Duration::from_secs(5));

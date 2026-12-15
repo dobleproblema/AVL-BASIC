@@ -1,4 +1,4 @@
-Original sound effects for g-arkanoid.bas
+Original sound effects for game-arkanoid.bas
 =======================================
 
 wall.wav       Soft boundary tap (75 ms).

@@ -80,7 +80,7 @@ Extract the archive, open a terminal in this folder, and run:
 Inside AVL BASIC:
 
     RUN "samples/s-cpc-duet.bas"
-    RUN "samples/g-arkanoid.bas"
+    RUN "samples/game-arkanoid.bas"
 
 You can also launch an example directly:
 
