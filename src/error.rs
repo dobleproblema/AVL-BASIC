@@ -19,6 +19,9 @@ pub(crate) enum StaticErrorDetail {
     ExitWhileWithoutLoop,
     ScreenFullToggle,
     ScreenSyncToggle,
+    ScreenAntialiasToggle,
+    ScreenBilinearToggle,
+    ScreenMipmapToggle,
 }
 
 impl StaticErrorDetail {
@@ -29,6 +32,9 @@ impl StaticErrorDetail {
             Self::ExitWhileWithoutLoop => "EXIT WHILE without an active WHILE loop.",
             Self::ScreenFullToggle => "SCREEN FULL expects ON or OFF.",
             Self::ScreenSyncToggle => "SCREEN SYNC expects ON or OFF.",
+            Self::ScreenAntialiasToggle => "SCREEN ANTIALIAS expects ON or OFF.",
+            Self::ScreenBilinearToggle => "SCREEN BILINEAR expects ON or OFF.",
+            Self::ScreenMipmapToggle => "SCREEN MIPMAP expects ON or OFF.",
         }
     }
 }

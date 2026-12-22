@@ -13,7 +13,22 @@ pub(crate) fn blend_rgb(source: u32, destination: u32, alpha: f64) -> u32 {
     let channel = |shift: u32| {
         let source = ((source >> shift) & 255u32) as f64;
         let destination = ((destination >> shift) & 255u32) as f64;
-        (destination + (source - destination) * alpha + 0.5).floor() as u32
+        // Alpha is in [0, 1]. Truncating the nonnegative result already
+        // rounds down, including halfway cases after the 0.5 offset.
+        (destination + (source - destination) * alpha + 0.5) as u32
+    };
+    (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+// Exact round-to-nearest for 8-bit source alpha. The denominator is odd,
+// so the weighted average can never land halfway between two integers.
+#[inline]
+pub(super) fn blend_rgba_pixel(source: u32, destination: u32, alpha: u8) -> u32 {
+    let a = u32::from(alpha);
+    let channel = |shift: u32| {
+        let src = (source >> shift) & 255;
+        let dst = (destination >> shift) & 255;
+        (src * a + dst * (255 - a) + 127) / 255
     };
     (channel(16) << 16) | (channel(8) << 8) | channel(0)
 }
@@ -50,32 +65,15 @@ impl Graphics {
         if alpha > 0.0 {
             let uv_bounds = [u0, v0, u1, v1];
             let key = transparent.map(resolve_color_number);
-            if key.is_some() || !self.blend_mapped_rect(texture, [ax, ay, bx, by], uv_bounds, alpha)
+            let points = [(ax, ay), (bx, by)];
+            let drawn = if self.filters.active() && !self.filters.unfiltered_rect(points, uv_bounds)
             {
-                let a = TexturedVertex {
-                    x: ax,
-                    y: ay,
-                    u: u0,
-                    v: v0,
-                };
-                let b = TexturedVertex {
-                    x: bx,
-                    y: ay,
-                    u: u1,
-                    v: v0,
-                };
-                let c = TexturedVertex {
-                    x: bx,
-                    y: by,
-                    u: u1,
-                    v: v1,
-                };
-                let d = TexturedVertex {
-                    x: ax,
-                    y: by,
-                    u: u0,
-                    v: v1,
-                };
+                self.draw_filtered_rect::<false>(texture, points, uv_bounds, key, alpha)
+            } else {
+                key.is_none() && self.blend_mapped_rect(texture, [ax, ay, bx, by], uv_bounds, alpha)
+            };
+            if !drawn {
+                let [a, b, c, d] = rect_vertices(points, uv_bounds);
                 self.textured_triangle_alpha_canvas(texture, [a, b, c], key, alpha);
                 self.textured_triangle_alpha_canvas(texture, [a, c, d], key, alpha);
             }
@@ -243,9 +241,38 @@ impl Graphics {
     fn textured_triangle_alpha_canvas(
         &mut self,
         texture: &Texture,
-        mut vertices: [TexturedVertex; 3],
+        vertices: [TexturedVertex; 3],
         transparent: Option<u32>,
         alpha: f64,
+    ) {
+        if let Some(filtered) = self.filters.affine(texture, transparent, vertices) {
+            self.blend_textured_triangle(&filtered, vertices, Some(Texture::HOLE), alpha);
+        } else {
+            self.blend_textured_triangle(&texture.texels(), vertices, transparent, alpha);
+        }
+    }
+
+    fn blend_textured_triangle(
+        &mut self,
+        texture: &impl Sampler,
+        vertices: [TexturedVertex; 3],
+        transparent: Option<u32>,
+        alpha: f64,
+    ) {
+        self.raster_blended_triangle(texture, vertices, |dst, texel| {
+            if Some(texel) == transparent {
+                return false;
+            }
+            *dst = blend_rgb(texel, *dst, alpha);
+            true
+        });
+    }
+
+    pub(super) fn raster_blended_triangle(
+        &mut self,
+        texture: &impl Sampler,
+        mut vertices: [TexturedVertex; 3],
+        blend: impl Fn(&mut u32, u32) -> bool,
     ) {
         let edge = |a: TexturedVertex, b: TexturedVertex, x: f64, y: f64| {
             (x - a.x as f64) * (b.y as f64 - a.y as f64)
@@ -270,7 +297,9 @@ impl Graphics {
         let left = vertices.iter().map(|v| v.x).min().unwrap().max(clip_left);
         let right = vertices.iter().map(|v| v.x).max().unwrap().min(clip_right);
         let top = vertices.iter().map(|v| v.y).min().unwrap().max(clip_top);
-        let bottom = vertices.iter().map(|v| v.y).max().unwrap().min(clip_bottom);
+        let exact = use_texture_span(vertices, left, right);
+        let last = vertices.iter().map(|v| v.y).max().unwrap();
+        let bottom = last.saturating_sub(i32::from(exact)).min(clip_bottom);
         let owns_edge =
             |a: TexturedVertex, b: TexturedVertex| b.y > a.y || (b.y == a.y && b.x < a.x);
         let inclusive = [
@@ -280,25 +309,26 @@ impl Graphics {
         ];
         let mut wrote_pixel = false;
         for y in top..=bottom {
-            for x in left..=right {
+            for x in texture_span::<true>(vertices, y, left, right, exact) {
                 let px = x as f64 + 0.5;
                 let py = y as f64 + 0.5;
-                let weights = [
-                    edge(vertices[1], vertices[2], px, py),
-                    edge(vertices[2], vertices[0], px, py),
-                    edge(vertices[0], vertices[1], px, py),
-                ];
-                if !(0..3).all(|i| weights[i] > 0.0 || (weights[i] == 0.0 && inclusive[i])) {
+                let w0 = edge(vertices[1], vertices[2], px, py);
+                let w1 = edge(vertices[2], vertices[0], px, py);
+                let w2 = edge(vertices[0], vertices[1], px, py);
+                let inside = |w: f64, include| w > 0.0 || (w == 0.0 && include);
+                if !exact
+                    && (!inside(w0, inclusive[0])
+                        || !inside(w1, inclusive[1])
+                        || !inside(w2, inclusive[2]))
+                {
                     continue;
                 }
-                let u = (0..3).map(|i| vertices[i].u * (weights[i] / area)).sum();
-                let v = (0..3).map(|i| vertices[i].v * (weights[i] / area)).sum();
-                let texel = texture.sample_wrapped(u, v);
-                if Some(texel) != transparent {
-                    let index = y as usize * self.width + x as usize;
-                    self.buffer[index] = blend_rgb(texel, self.buffer[index], alpha);
-                    wrote_pixel = true;
-                }
+                let (l0, l1, l2) = (w0 / area, w1 / area, w2 / area);
+                let u = vertices[0].u * l0 + vertices[1].u * l1 + vertices[2].u * l2;
+                let v = vertices[0].v * l0 + vertices[1].v * l1 + vertices[2].v * l2;
+                let texel = texture.texel(u, v);
+                let index = y as usize * self.width + x as usize;
+                wrote_pixel |= blend(&mut self.buffer[index], texel);
             }
         }
         self.buffer_dirty |= wrote_pixel;

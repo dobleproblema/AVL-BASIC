@@ -16,6 +16,8 @@ mod mat_compiled;
 #[cfg(test)]
 mod mat_compiled_tests;
 mod mat_divide;
+mod mat_plot;
+mod mat_product;
 #[cfg(target_arch = "x86_64")]
 mod mat_rng_avx2;
 mod mat_solve;
@@ -26,11 +28,14 @@ mod mesh_ops;
 #[cfg(test)]
 mod mouse_wheel_tests;
 mod numeric_block;
+#[cfg(test)]
+mod numeric_eval_tests;
 #[cfg(any(test, all(target_os = "windows", target_arch = "x86_64")))]
 mod pack_validation;
 mod packed_files;
 #[cfg(test)]
 mod presentation_tests;
+mod string_array;
 mod string_variables;
 mod sub_bindings;
 #[cfg(test)]
@@ -50,6 +55,7 @@ use gouraud_ops::{CompiledFlatTriangle, CompiledGouraud, CompiledGouraudLine};
 use imports::{import_argument, is_import_alias, ActiveModule, ImportDeclaration, ImportedModule};
 use local_array_pool::LocalArrayPool;
 use mat_compiled::CompiledMatAssignment;
+use mat_plot::CompiledMatPlot;
 use mat_subarrays::{CopyReference, MatPrintSource};
 #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
 pub(crate) use pack_validation::validate_pack;
@@ -81,7 +87,7 @@ use crate::expr::{
     EvalContext, Expr, UnaryOp,
 };
 use crate::fonts::FontKind;
-use crate::graphics::{rgb_number, Graphics, Texture};
+use crate::graphics::{rgb_number, GraphStroke, Graphics, SpriteImage, Texture};
 use crate::help;
 use crate::keyboard::{BACKSPACE, DELETE, END, ENTER, ESCAPE, HOME, LEFT, RIGHT};
 use crate::language;
@@ -104,7 +110,7 @@ use std::fs;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -791,14 +797,14 @@ struct DebugArrayWrite {
 #[derive(Debug, Clone)]
 enum ArrayData {
     Number(Vec<f64>),
-    Str(Vec<String>),
+    Str(string_array::StringArray),
 }
 
 impl ArrayValue {
     fn new(name: &str, dims: Vec<usize>) -> Self {
         let len = dims.iter().map(|d| d + 1).product();
         let data = if name.ends_with('$') {
-            ArrayData::Str(vec![String::new(); len])
+            ArrayData::Str(vec![String::new(); len].into())
         } else {
             ArrayData::Number(vec![0.0; len])
         };
@@ -824,7 +830,7 @@ impl ArrayValue {
                 .try_reserve_exact(len)
                 .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
             values.resize_with(len, String::new);
-            ArrayData::Str(values)
+            ArrayData::Str(values.into())
         } else {
             ArrayData::Number(checked_zeroed_numeric_buffer(1, len)?)
         };
@@ -1055,7 +1061,7 @@ impl ArrayValue {
                 Ok(())
             }
             (ArrayData::Str(values), Value::Str(s)) => {
-                values[idx] = s;
+                values.set(idx, s);
                 Ok(())
             }
             _ => Err(BasicError::new(ErrorCode::TypeMismatch)),
@@ -1150,50 +1156,6 @@ fn checked_zeroed_numeric_buffer(rows: usize, cols: usize) -> BasicResult<Vec<f6
         .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
     values.resize(len, 0.0);
     Ok(values)
-}
-
-fn matrix_product_threads(rows: usize, work: usize) -> usize {
-    // Scoped workers have a fixed startup cost. Increase the limit only
-    // when the product and the number of output rows can amortize it.
-    let target = match work {
-        0..4_194_304 => return 1,
-        4_194_304..67_108_864 => 4,
-        67_108_864..134_217_728 => 8,
-        134_217_728..402_653_184 => 16,
-        _ => 24,
-    };
-    static AVAILABLE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    let available =
-        *AVAILABLE.get_or_init(|| std::thread::available_parallelism().map_or(1, usize::from));
-    target.min(available).min(rows.div_ceil(16))
-}
-
-#[inline(never)]
-fn try_blocked_matrix_product(left: &NumericMatrix, right: &NumericMatrix, data: &mut [f64]) -> bool {
-    let work = left
-        .rows
-        .saturating_mul(left.cols)
-        .saturating_mul(right.cols);
-    if left.rows >= 16 && left.cols >= 32 && right.cols >= 32 && work >= 1_048_576 {
-        mat_blocked::try_multiply(
-            &left.data,
-            &right.data,
-            data,
-            left.rows,
-            left.cols,
-            right.cols,
-            matrix_product_threads(left.rows, work),
-        )
-    } else {
-        mat_blocked::try_multiply_small(
-            &left.data,
-            &right.data,
-            data,
-            left.rows,
-            left.cols,
-            right.cols,
-        )
-    }
 }
 
 fn checked_zeroed_numeric_matrix_buffer(
@@ -1874,12 +1836,44 @@ struct CompiledRect {
 #[derive(Debug, Clone)]
 struct CachedTexture {
     texture: Rc<Texture>,
-    cutout: bool,
+    // Only RGBA images need a separate binary mask for TMESH. Keep the
+    // original alpha and the two sets of mip levels independent of draw order.
+    mesh_mask: Option<Rc<std::cell::OnceCell<Texture>>>,
 }
+
+impl CachedTexture {
+    fn decode(text: &str) -> BasicResult<Self> {
+        let (texture, rgba) = Texture::decode_image(text)?;
+        Ok(Self {
+            texture: Rc::new(texture),
+            mesh_mask: rgba.then(Default::default),
+        })
+    }
+
+    fn is_rgba(&self) -> bool {
+        self.mesh_mask.is_some()
+    }
+
+    fn mesh(&self) -> (&Texture, bool) {
+        match &self.mesh_mask {
+            None => (&self.texture, false),
+            Some(mask) => (mask.get_or_init(|| self.texture.mesh_cutout()), true),
+        }
+    }
+}
+
+// Higher ranks keep the general evaluator. This is not a BASIC dimension limit.
+const MAX_FAST_ARRAY_RANK: usize = 8;
 
 #[derive(Debug, Clone)]
 enum FastNumberExpr {
     Number(f64),
+    ArrayN {
+        // A boxed name keeps this variant within the existing expression size.
+        name: Box<str>,
+        slot: CachedArraySlot,
+        indexes: Box<[FastIndexExpr]>,
+    },
     BinaryLeaves(Box<fused_leaves::BinaryLeaves>),
     BinaryConstVariable(Box<fused_leaves::BinaryConstVariable>),
     FunctionLeaf(Box<fused_leaves::FunctionLeaf>),
@@ -2170,6 +2164,7 @@ enum CachedCommand {
     Symbolic(Rc<SymbolicCommand>),
     Raw(Rc<str>),
     MatAssignment(Rc<CompiledMatAssignment>),
+    MatPlot(Rc<CompiledMatPlot>),
     Assignment(Rc<CompiledAssignment>),
     MidAssignment(Rc<CompiledMidAssignment>),
     StringCharAssignment {
@@ -2412,6 +2407,9 @@ impl FastNumberExpr {
             }),
             FastNumberExpr::Array1 { name, slot, index } => {
                 interpreter.read_fast_array_1d(name, slot, index)
+            }
+            FastNumberExpr::ArrayN { name, slot, indexes } => {
+                interpreter.read_fast_array_nd(name, slot, indexes)
             }
             FastNumberExpr::Array2 {
                 name,
@@ -2694,6 +2692,11 @@ fn eval_fast_index(interpreter: &mut Interpreter, expr: &FastIndexExpr) -> Basic
     Ok(index)
 }
 
+enum ParentAtRoot {
+    Clamp,
+    Reject,
+}
+
 #[derive(Debug)]
 pub struct Interpreter {
     pub program: Program,
@@ -2730,7 +2733,6 @@ pub struct Interpreter {
     packed_files: Option<packed_files::PackedFiles>,
     numeric_variables: NumericVariables,
     string_variables: StringVariables,
-    texture_cache: FastHashMap<String, CachedTexture>,
     identifier_case: HashMap<String, String>,
     arrays: ArrayVariables,
     sub_runtime: Box<SubRuntimeState>,
@@ -2875,7 +2877,6 @@ impl Interpreter {
             pack_export_enabled: false,
             numeric_variables: NumericVariables::default(),
             string_variables: StringVariables::default(),
-            texture_cache: FastHashMap::default(),
             identifier_case: HashMap::new(),
             arrays: ArrayVariables::default(),
             sub_runtime: Box::default(),
@@ -3235,6 +3236,26 @@ impl Interpreter {
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    }
+
+    /// Only the initial command-line file can establish a new virtual root.
+    pub fn load_cli_file(&mut self, path: &Path) -> BasicResult<()> {
+        self.load_file(path)?;
+        let Some(parent) = self.program_dir.as_deref() else {
+            return Ok(());
+        };
+        let root = self.canonical_root_dir();
+        // Keep explicit mounts such as samples/ in the launch tree. Resolve
+        // the host directory only when the path is outside that logical tree.
+        if let Some(relative) = self.virtual_base_relative(parent, &root)? {
+            self.program_dir = Some(root.join(relative));
+        } else {
+            let directory = parent.canonicalize().map_err(file_io_error)?;
+            self.root_dir = directory.clone();
+            self.current_dir = directory.clone();
+            self.program_dir = Some(directory);
         }
         Ok(())
     }
@@ -4364,65 +4385,47 @@ impl Interpreter {
     }
 
     fn resolve_virtual_path_text(&self, path: &str, base_dir: &Path) -> BasicResult<PathBuf> {
+        let root = self.canonical_root_dir();
+        self.resolve_under_root(&root, base_dir, path, ParentAtRoot::Clamp)
+    }
+
+    fn resolve_under_root(
+        &self,
+        root: &Path,
+        base_dir: &Path,
+        path: &str,
+        parent_at_root: ParentAtRoot,
+    ) -> BasicResult<PathBuf> {
         let normalized = path.replace('\\', "/");
         if normalized.starts_with("//") || has_windows_drive_prefix(&normalized) {
             return Err(self.err(ErrorCode::InvalidArgument));
         }
 
-        let root = self.virtual_root_for_base(base_dir);
-        let mut parts = if normalized.starts_with('/') {
-            Vec::new()
+        let mut relative = if normalized.starts_with('/') {
+            PathBuf::new()
         } else {
-            let base = if base_dir.is_absolute() {
-                base_dir.to_path_buf()
-            } else {
-                std::env::current_dir()
-                    .unwrap_or_else(|_| PathBuf::from("."))
-                    .join(base_dir)
-            };
-            let base = if base.starts_with(&root) {
-                base
-            } else {
-                base.canonicalize().unwrap_or(base)
-            };
-            base.strip_prefix(&root)
-                .map_err(|_| self.err(ErrorCode::InvalidArgument))?
-                .components()
-                .map(|component| component.as_os_str().to_os_string())
-                .collect::<Vec<_>>()
+            self.virtual_base_relative(base_dir, root)?
+                .ok_or_else(|| self.err(ErrorCode::InvalidArgument))?
         };
-
         for part in normalized.split('/') {
-            if part.is_empty() || part == "." {
-                continue;
-            }
-            if part == ".." {
-                parts.pop();
-            } else {
-                parts.push(part.into());
+            match part {
+                "" | "." => (),
+                ".." => {
+                    if !relative.pop() && matches!(parent_at_root, ParentAtRoot::Reject) {
+                        return Err(self.err(ErrorCode::InvalidArgument));
+                    }
+                }
+                _ => relative.push(part),
             }
         }
 
-        let mut candidate = root.clone();
-        for part in parts {
-            candidate.push(part);
-        }
-        let resolved = if candidate.exists() {
-            let canonical = candidate
-                .canonicalize()
-                .map_err(|e| self.err(ErrorCode::InvalidValue).with_detail(e.to_string()))?;
-            if canonical.starts_with(&root) {
-                canonical
-            } else {
-                candidate
-            }
-        } else {
-            candidate
-        };
-        if !resolved.starts_with(&root) {
+        // CD and RUN must retain the mount name even if its target is also
+        // inside the root. OPEN resolves physical file identity separately.
+        let candidate = root.join(relative);
+        if !candidate.starts_with(root) {
             return Err(self.err(ErrorCode::InvalidArgument));
         }
-        Ok(resolved)
+        Ok(candidate)
     }
 
     fn canonical_root_dir(&self) -> PathBuf {
@@ -4431,9 +4434,55 @@ impl Interpreter {
             .unwrap_or_else(|_| self.root_dir.clone())
     }
 
-    fn virtual_root_for_base(&self, base_dir: &Path) -> PathBuf {
-        let _ = base_dir;
-        self.canonical_root_dir()
+    fn virtual_base_relative(&self, base_dir: &Path, root: &Path) -> BasicResult<Option<PathBuf>> {
+        let absolute = |dir: &Path| {
+            if dir.is_absolute() {
+                Ok(dir.to_path_buf())
+            } else {
+                std::env::current_dir()
+                    .map(|cwd| cwd.join(dir))
+                    .map_err(|_| self.err(ErrorCode::FileIoError))
+            }
+        };
+        // RUN uses the canonical root, but a command-line program may use its
+        // ordinary Windows spelling. Strip either prefix before following any
+        // junction, so "samples/.." still means the virtual root.
+        let mut base = absolute(base_dir)?;
+        // A host path can leave the launch directory and re-enter it, e.g.
+        // ../bin/samples/demo.bas. Reduce it before testing either prefix.
+        if base.components().any(|c| c == Component::ParentDir) {
+            let mut normalized = PathBuf::new();
+            for component in base.components() {
+                if component == Component::ParentDir {
+                    normalized.pop();
+                } else {
+                    normalized.push(component);
+                }
+            }
+            // On Unix, link/.. can be the physical parent of the link
+            // target. Keep the logical name only if it names the directory
+            // from which the host actually read the program.
+            let actual = base.canonicalize().map_err(file_io_error)?;
+            base = if normalized.canonicalize().is_ok_and(|dir| dir == actual) {
+                normalized
+            } else {
+                actual
+            };
+        }
+        let relative = if let Ok(path) = base.strip_prefix(root) {
+            path
+        } else if let Ok(path) = base.strip_prefix(absolute(&self.root_dir)?) {
+            path
+        } else {
+            // An absolute CLI argument can spell the root with different
+            // casing. Find the root itself, retaining the suffix as written.
+            return Ok(base
+                .ancestors()
+                .find(|dir| dir.canonicalize().is_ok_and(|path| path == root))
+                .and_then(|prefix| base.strip_prefix(prefix).ok())
+                .map(Path::to_path_buf));
+        };
+        Ok(Some(relative.to_path_buf()))
     }
 
     fn prepare_run(&mut self) -> BasicResult<()> {
@@ -4443,9 +4492,11 @@ impl Interpreter {
         self.mesh_shadow_map = None;
         self.mesh_light_maps = Default::default();
         self.graphics.reset_mesh_effects();
+        // An earlier demo must not change the renderer for the next RUN.
+        self.graphics.antialias = false;
+        self.graphics.filters = Default::default();
         self.numeric_variables.clear();
         self.string_variables.clear();
-        self.texture_cache.clear();
         self.arrays.clear();
         self.sub_runtime.local_array_pool.clear();
         self.array_aliases.clear();
@@ -5240,7 +5291,6 @@ impl Interpreter {
             let DebugValue::String(value) = value else {
                 return Err("A string variable requires text.".into());
             };
-            self.invalidate_texture_cache_for(&name);
             *self.string_variables.get_mut(&name).unwrap() = value;
         } else {
             let Some(slot) = self.numeric_variables.get_mut(&name) else {
@@ -6075,7 +6125,6 @@ impl Interpreter {
                 self.immediate_functions.clear();
                 self.numeric_variables.clear();
                 self.string_variables.clear();
-                self.texture_cache.clear();
                 self.arrays.clear();
                 self.sub_runtime.local_array_pool.clear();
                 self.for_stack.clear();
@@ -6410,6 +6459,7 @@ impl Interpreter {
             CachedCommand::MatAssignment(compiled) => {
                 self.execute_compiled_mat_assignment(compiled.as_ref())
             }
+            CachedCommand::MatPlot(compiled) => self.execute_mat_plot(compiled),
             CachedCommand::Assignment(compiled) => {
                 self.execute_compiled_assignment(compiled.as_ref())
             }
@@ -7208,56 +7258,13 @@ impl Interpreter {
         if path.is_empty() || path.contains('\0') {
             return Err(self.err(ErrorCode::InvalidArgument));
         }
-        let normalized = path.replace('\\', "/");
-        let base = if self.current_line.is_some() {
-            self.effective_base_dir()
-        } else {
-            self.current_dir.clone()
-        };
         let root = self.canonical_root_dir();
-        let working_dir = std::env::current_dir().map_err(|_| self.err(ErrorCode::FileIoError))?;
-        let absolute_base = if base.is_absolute() {
-            base
-        } else {
-            working_dir.join(base)
-        };
-        let absolute_root = if self.root_dir.is_absolute() {
-            self.root_dir.clone()
-        } else {
-            working_dir.join(&self.root_dir)
-        };
-        // Keep the virtual spelling of directory mounts. Resolving the base
-        // first would reject the samples junction shipped beside the runtime.
-        let lexical_base = if normalized.starts_with('/') {
-            root.clone()
-        } else if absolute_base.starts_with(&root) {
-            absolute_base
-        } else {
-            root.join(
-                absolute_base
-                    .strip_prefix(&absolute_root)
-                    .map_err(|_| self.err(ErrorCode::InvalidArgument))?,
-            )
-        };
-        let mut depth = if normalized.starts_with('/') {
-            0
-        } else {
-            lexical_base
-                .strip_prefix(&root)
-                .map_err(|_| self.err(ErrorCode::InvalidArgument))?
-                .components()
-                .count()
-        };
-        for part in normalized.split('/') {
-            match part {
-                "" | "." => (),
-                ".." if depth == 0 => return Err(self.err(ErrorCode::InvalidArgument)),
-                ".." => depth -= 1,
-                _ => depth += 1,
-            }
-        }
-        let candidate =
-            Self::match_existing_case(self.resolve_virtual_path_text(path, &lexical_base)?);
+        let candidate = Self::match_existing_case(self.resolve_under_root(
+            &root,
+            &self.effective_base_dir(),
+            path,
+            ParentAtRoot::Reject,
+        )?);
         if candidate == root {
             return Err(self.err(ErrorCode::InvalidArgument));
         }
@@ -7724,6 +7731,11 @@ impl Interpreter {
             }
             e
         })?;
+        if let [target] = compiled.targets.as_slice() {
+            if self.active_functions.is_empty() {
+                return self.assign_compiled_lvalue(target, value);
+            }
+        }
         for target in &compiled.targets {
             if self
                 .active_function_name()
@@ -7763,6 +7775,18 @@ impl Interpreter {
                 let raw = [indexes[0].eval(self)? as i32, indexes[1].eval(self)? as i32];
                 self.assign_compiled_numeric_array_value(name, array_slot, &raw, value)
             }
+            3..=MAX_FAST_ARRAY_RANK => {
+                let mut raw = [0; MAX_FAST_ARRAY_RANK];
+                for (idx, expr) in indexes.iter().enumerate() {
+                    raw[idx] = expr.eval(self)? as i32;
+                }
+                self.assign_compiled_numeric_array_value(
+                    name,
+                    array_slot,
+                    &raw[..indexes.len()],
+                    value,
+                )
+            }
             _ => {
                 let raw = indexes
                     .iter()
@@ -7773,7 +7797,35 @@ impl Interpreter {
         }
     }
 
+    #[inline(always)]
     fn assign_compiled_numeric_array_value(
+        &mut self,
+        name: &str,
+        array_slot: &CachedArraySlot,
+        raw_indexes: &[i32],
+        value: f64,
+    ) -> BasicResult<()> {
+        // The resolved slot is scoped to the current alias mapping. Fall
+        // through for a first access, implicit DIM, debugger or a rank change.
+        if self.debugger_state.is_none() {
+            if let Some(resolved) = self.arrays.cached_slot_index(array_slot) {
+                if let Some(array) = self.arrays.get_resolved_mut(resolved) {
+                    if array.dims.len() == raw_indexes.len() && !array.is_string() {
+                        let result = match raw_indexes {
+                            [index] => array.set_number_direct_1d(*index, value),
+                            [row, col] => array.set_number_direct_2d(*row, *col, value),
+                            _ => array.set_number(raw_indexes, value),
+                        };
+                        return result.map_err(|e| self.with_current_line(e));
+                    }
+                }
+            }
+        }
+        self.assign_numeric_array_slow(name, array_slot, raw_indexes, value)
+    }
+
+    #[inline(never)]
+    fn assign_numeric_array_slow(
         &mut self,
         name: &str,
         array_slot: &CachedArraySlot,
@@ -7878,10 +7930,6 @@ impl Interpreter {
             return Err(BasicError::new(ErrorCode::TypeMismatch));
         }
         Ok(0.0)
-    }
-
-    fn invalidate_texture_cache_for(&mut self, name: &str) {
-        self.texture_cache.remove(name);
     }
 
     fn execute_compiled_mid_assignment(
@@ -8288,7 +8336,8 @@ impl Interpreter {
         if !window_blocked {
             self.ensure_graphics_window()?;
         }
-        let texture = self.eval_compiled_texture(&compiled.texture)?;
+        let image = self.decode_texture(&compiled.texture, false)?;
+        let texture = &image.texture;
         let x0 = self.eval_texture_number(&compiled.x0)?;
         let y0 = self.eval_texture_number(&compiled.y0)?;
         let x1 = self.eval_texture_number(&compiled.x1)?;
@@ -8310,14 +8359,30 @@ impl Interpreter {
             .as_ref()
             .map(|expr| expr.eval(self))
             .transpose()?;
-        if let Some(alpha) = &compiled.alpha {
+        if image.is_rgba() {
+            let alpha = compiled
+                .alpha
+                .as_ref()
+                .map(|expr| self.eval_alpha(expr))
+                .transpose()?
+                .unwrap_or(1.0);
+            self.graphics
+                .rgba_rect(texture, [x0, y0, x1, y1], uv, transparent, alpha)?;
+        } else if let Some(alpha) = &compiled.alpha {
             let alpha = self.eval_alpha(alpha)?;
             self.graphics.textured_rect_with_alpha(
-                &texture, x0, y0, x1, y1, uv, transparent, alpha,
+                texture,
+                x0,
+                y0,
+                x1,
+                y1,
+                uv,
+                transparent,
+                alpha,
             )?;
         } else {
             self.graphics.textured_rect_with_transparency(
-                &texture,
+                texture,
                 x0,
                 y0,
                 x1,
@@ -8342,50 +8407,57 @@ impl Interpreter {
         })
     }
 
-    fn eval_compiled_texture(
-        &mut self,
-        source: &CompiledTextureSource,
-    ) -> BasicResult<Rc<Texture>> {
-        Ok(self.decode_texture(source, false)?.texture)
-    }
-
     fn decode_texture(
         &mut self,
         source: &CompiledTextureSource,
-        allow_cutout: bool,
+        mesh: bool,
     ) -> BasicResult<CachedTexture> {
-        let decode = |text: &str| {
-            let (texture, cutout) = if allow_cutout {
-                Texture::from_mesh_gscr(text)?
-            } else {
-                (Texture::from_gscr(text)?, false)
-            };
-            Ok(CachedTexture {
-                texture: Rc::new(texture),
-                cutout,
-            })
-        };
         if let Some(name) = &source.var_name {
-            debug_assert!(self.active_functions.is_empty() || !self.function_call_stack.is_empty());
-            if self.function_call_stack.is_empty() {
-                if let Some(cached) = self.texture_cache.get(name) {
-                    if cached.cutout && !allow_cutout {
-                        return Err(
-                            self.with_current_line(BasicError::new(ErrorCode::InvalidValue))
-                        );
-                    }
-                    return Ok(cached.clone());
-                }
-                let text = self.string_variables.get(name).cloned().unwrap_or_default();
-                let cached = decode(&text).map_err(|e| self.with_current_line(e))?;
-                self.texture_cache.insert(name.clone(), cached.clone());
-                return Ok(cached);
-            }
+            return self
+                .string_variables
+                .texture(name)
+                .map_err(|e| self.with_current_line(e));
+        }
+        if let Some((name, args)) = crate::expr::string_array_access(&source.expr) {
+            return crate::expr::with_array_indexes(self, args, |vm, indexes| {
+                let mipmap = vm.graphics.filters.mipmap;
+                let (cells, flat) = vm.string_array_cell(name, indexes)?;
+                cells.texture(flat, mesh, mipmap)
+            })
+            .map_err(|e| self.with_current_line(e));
         }
         eval_compiled(self, &source.expr)
             .and_then(|value| value.into_string())
-            .and_then(|text| decode(&text))
+            .and_then(|text| CachedTexture::decode(&text))
             .map_err(|e| self.with_current_line(e))
+    }
+
+    fn string_array_cell(
+        &mut self,
+        name: &str,
+        indexes: &[i32],
+    ) -> BasicResult<(&mut string_array::StringArray, usize)> {
+        let key = self.array_lookup_key(name);
+        let normalized;
+        let indexes = match self.arrays.get(key.as_ref()) {
+            Some(array) if array.dims.len() != indexes.len() => {
+                normalized =
+                    self.normalize_array_indexes_for_key(key.as_ref(), indexes.to_vec())?;
+                &normalized[..]
+            }
+            None => {
+                let array = ArrayValue::try_new(key.as_ref(), vec![10; indexes.len()])?;
+                self.arrays.insert(key.to_string(), array);
+                indexes
+            }
+            _ => indexes,
+        };
+        let array = self.arrays.get_cell_mut(key.as_ref()).unwrap();
+        let flat = array.flat_index(indexes)?;
+        let ArrayData::Str(cells) = &mut array.data else {
+            return Err(BasicError::new(ErrorCode::TypeMismatch));
+        };
+        Ok((cells, flat))
     }
 
     fn execute_string_char_assignment(
@@ -8403,7 +8475,6 @@ impl Interpreter {
             - 1;
         let start = start.max(0) as usize;
         let value = self.string_variables.char_at(source, start);
-        self.invalidate_texture_cache_for(target);
         if let Some(existing) = self.string_variables.get_mut(target) {
             existing.clear();
             if let Some(ch) = value {
@@ -8768,7 +8839,6 @@ impl Interpreter {
                     self.numeric_variables.insert(lhs, n);
                 }
                 Value::Str(s) => {
-                    self.invalidate_texture_cache_for(&lhs);
                     self.string_variables.insert(lhs, s);
                 }
                 Value::ArrayRef(_) => return Err(self.err(ErrorCode::TypeMismatch)),
@@ -8792,7 +8862,6 @@ impl Interpreter {
                         self.numeric_variables.insert_cached(name, numeric_slot, n);
                     }
                     Value::Str(s) => {
-                        self.invalidate_texture_cache_for(name);
                         if let Some(slot) = self.string_variables.get_mut(name) {
                             *slot = s;
                         } else {
@@ -8938,7 +9007,6 @@ impl Interpreter {
         count: Option<usize>,
         replacement: &str,
     ) {
-        self.invalidate_texture_cache_for(target);
         self.string_variables
             .replace_mid(target, start, count, replacement);
     }
@@ -9152,6 +9220,21 @@ impl Interpreter {
     fn array_mut(&mut self, name: &str) -> Option<&mut ArrayValue> {
         let key = self.array_lookup_key(name);
         self.arrays.get_mut(key.as_ref())
+    }
+
+    // Keep the index buffer and loop out of recursive scalar evaluation.
+    #[inline(never)]
+    fn read_fast_array_nd(
+        &mut self,
+        name: &str,
+        slot: &CachedArraySlot,
+        indexes: &[FastIndexExpr],
+    ) -> BasicResult<f64> {
+        let mut raw = [0; MAX_FAST_ARRAY_RANK];
+        for (idx, expr) in indexes.iter().enumerate() {
+            raw[idx] = eval_fast_index(self, expr)?;
+        }
+        self.get_array_number_cached(name, slot, &raw[..indexes.len()])
     }
 
     #[inline(always)]
@@ -10340,6 +10423,11 @@ impl Interpreter {
     fn execute_mat(&mut self, args: &str, cursor: &Cursor) -> BasicResult<()> {
         let trimmed = args.trim();
         let upper = trimmed.to_ascii_uppercase();
+        if starts_keyword(&upper, "PLOT") {
+            let plot = CompiledMatPlot::compile(trimmed[4..].trim())
+                .map_err(|error| self.with_current_line(error))?;
+            return self.execute_mat_plot(&plot);
+        }
         if starts_keyword(&upper, "BASE") {
             let value = self.eval_number(trimmed[4..].trim())? as i32;
             if value != 0 && value != 1 {
@@ -11133,7 +11221,7 @@ impl Interpreter {
                 }
                 '+' => self.mat_numeric_elementwise(left, right, |a, b| a + b),
                 '-' => self.mat_numeric_elementwise(left, right, |a, b| a - b),
-                '*' => self.mat_matrix_multiply(left, right),
+                '*' => self.mat_matrix_multiply(&left, &right),
                 '/' => self.mat_divide_arrays(left, &right),
                 '^' => Err(self.err(ErrorCode::ForbiddenExpression)),
                 _ => Err(self.err(ErrorCode::Syntax)),
@@ -11156,7 +11244,7 @@ impl Interpreter {
             unreachable!();
         };
         if left.dims == right.dims {
-            for (left, right) in left_values.iter_mut().zip(right_values) {
+            for (left, right) in left_values.iter_mut().zip(right_values.iter()) {
                 left.push_str(right);
             }
         } else {
@@ -11366,75 +11454,6 @@ impl Interpreter {
             }
             _ => Err(self.err(ErrorCode::InvalidDimensions)),
         }
-    }
-
-    fn mat_matrix_multiply(
-        &mut self,
-        left: ArrayValue,
-        right: ArrayValue,
-    ) -> BasicResult<MatExprValue> {
-        let vector_result = right.dims.len() == 1;
-        let left = self.owned_array_to_numeric_matrix(left)?;
-        let right = self.owned_array_to_numeric_matrix(right)?;
-        if left.cols != right.rows {
-            return Err(self.err(ErrorCode::InvalidDimensions));
-        }
-        let mut data = checked_zeroed_numeric_matrix_buffer(self.mat_base, left.rows, right.cols)
-            .map_err(|error| self.with_current_line(error))?;
-        if right.cols > 0 && right.cols <= 4 {
-            // Very narrow outputs benefit from the original scalar dot
-            // products, avoiding repeated stores and tiny inner row loops.
-            for r in 0..left.rows {
-                for c in 0..right.cols {
-                    let mut sum = 0.0;
-                    for k in 0..left.cols {
-                        sum += left.data[r * left.cols + k] * right.data[k * right.cols + c];
-                    }
-                    data[r * right.cols + c] = sum;
-                }
-            }
-        } else if right.cols >= 5
-            && !(cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
-                && left.rows >= 5
-                && left.cols >= 5
-                && try_blocked_matrix_product(&left, &right, &mut data))
-        {
-            for r in 0..left.rows {
-                let output_row = &mut data[r * right.cols..(r + 1) * right.cols];
-                let left_row = &left.data[r * left.cols..(r + 1) * left.cols];
-                // Traverse contiguous rows while each output keeps the original
-                // ascending-k accumulation order. Do not skip zero coefficients:
-                // zero times infinity or NaN must still propagate NaN.
-                for (k, &coefficient) in left_row.iter().enumerate() {
-                    let right_row = &right.data[k * right.cols..(k + 1) * right.cols];
-                    for (output, &value) in output_row.iter_mut().zip(right_row) {
-                        *output += coefficient * value;
-                    }
-                }
-            }
-        }
-        let result = if vector_result {
-            // Products with a vector on the right retain its historical
-            // representation, including one-index/two-index aliases.
-            // Structural functions still use the matrix factory to keep rank.
-            let upper = if self.mat_base == 1 {
-                left.rows
-            } else {
-                left.rows.saturating_sub(1)
-            };
-            let mut vector = ArrayValue::try_new("", vec![upper])
-                .map_err(|error| self.with_current_line(error))?;
-            let ArrayData::Number(values) = &mut vector.data else {
-                unreachable!();
-            };
-            let lower = self.mat_base as usize;
-            values[lower..lower + left.rows].copy_from_slice(&data);
-            vector
-        } else {
-            ArrayValue::from_numeric_matrix("", self.mat_base, left.rows, right.cols, data)
-                .map_err(|error| self.with_current_line(error))?
-        };
-        Ok(MatExprValue::Matrix(result))
     }
 
     fn mat_value_to_numeric_matrix(&self, value: MatExprValue) -> BasicResult<NumericMatrix> {
@@ -13652,11 +13671,27 @@ impl Interpreter {
 
     fn execute_screen(&mut self, arg: &str) -> BasicResult<()> {
         let arg = arg.trim();
-        if first_word_is(arg, "SYNC") {
-            return self.execute_screen_sync(arg[4..].trim());
+        let (option, value) = arg.split_once(char::is_whitespace).unwrap_or((arg, ""));
+        if option.eq_ignore_ascii_case("SYNC") {
+            return self.execute_screen_sync(value);
         }
-        if first_word_is(arg, "FULL") {
-            return self.execute_screen_full(arg[4..].trim());
+        if option.eq_ignore_ascii_case("FULL") {
+            return self.execute_screen_full(value);
+        }
+        if option.eq_ignore_ascii_case("ANTIALIAS") {
+            self.graphics.antialias =
+                self.parse_screen_toggle(value, StaticErrorDetail::ScreenAntialiasToggle)?;
+            return Ok(());
+        }
+        if option.eq_ignore_ascii_case("BILINEAR") {
+            self.graphics.filters.bilinear =
+                self.parse_screen_toggle(value, StaticErrorDetail::ScreenBilinearToggle)?;
+            return Ok(());
+        }
+        if option.eq_ignore_ascii_case("MIPMAP") {
+            self.graphics.filters.mipmap =
+                self.parse_screen_toggle(value, StaticErrorDetail::ScreenMipmapToggle)?;
+            return Ok(());
         }
         if arg.is_empty() {
             self.ensure_graphics_window()?;
@@ -14127,8 +14162,8 @@ impl Interpreter {
 
         let previous_x = self.numeric_variables.get("X").copied();
         let mut type_mismatch_found = false;
-        let mut mask_phase = 0;
-        let mut branch_connected = false;
+        let mut stroke = GraphStroke::default();
+        let bounds = (xmin, xmax, ymin, ymax);
         let segments = (span_x / step).ceil().max(1.0) as usize;
         let mut x_prev = xmin;
         let mut y_prev = self.eval_graph_y(&compiled, x_prev, &mut type_mismatch_found);
@@ -14146,8 +14181,7 @@ impl Interpreter {
                     let x_mid = 0.5 * (x_prev + x_curr);
                     let y_mid = self.eval_graph_y(&compiled, x_mid, &mut type_mismatch_found);
                     if graph_is_discontinuity_bridge(prev_y, curr_y, y_mid, ymin, ymax) {
-                        mask_phase = 0;
-                        branch_connected = false;
+                        stroke.restart();
                     } else if y_mid.is_none() {
                         let (lx, ly) = self.refine_graph_valid_endpoint(
                             &compiled,
@@ -14163,41 +14197,33 @@ impl Interpreter {
                             x_mid,
                             &mut type_mismatch_found,
                         );
-                        let _ = self.draw_graph_segment_clipped(
+                        self.draw_graph_segment_clipped(
                             x_prev,
                             prev_y,
                             lx,
                             ly,
-                            (xmin, xmax, ymin, ymax),
-                            mask_phase,
-                            branch_connected,
+                            bounds,
+                            &mut stroke,
                         );
 
-                        mask_phase = 0;
-                        branch_connected = false;
-                        let (next_phase, consumed) = self.draw_graph_segment_clipped(
+                        stroke.restart();
+                        self.draw_graph_segment_clipped(
                             rx,
                             ry,
                             x_curr,
                             curr_y,
-                            (xmin, xmax, ymin, ymax),
-                            mask_phase,
-                            branch_connected,
+                            bounds,
+                            &mut stroke,
                         );
-                        mask_phase = next_phase;
-                        branch_connected = consumed;
                     } else {
-                        let (next_phase, consumed) = self.draw_graph_segment_clipped(
+                        self.draw_graph_segment_clipped(
                             x_prev,
                             prev_y,
                             x_curr,
                             curr_y,
-                            (xmin, xmax, ymin, ymax),
-                            mask_phase,
-                            branch_connected,
+                            bounds,
+                            &mut stroke,
                         );
-                        mask_phase = next_phase;
-                        branch_connected = consumed;
                     }
                 }
                 (Some(prev_y), None) if valid_prev => {
@@ -14208,17 +14234,8 @@ impl Interpreter {
                         x_curr,
                         &mut type_mismatch_found,
                     );
-                    let _ = self.draw_graph_segment_clipped(
-                        x_prev,
-                        prev_y,
-                        bx,
-                        by,
-                        (xmin, xmax, ymin, ymax),
-                        mask_phase,
-                        branch_connected,
-                    );
-                    mask_phase = 0;
-                    branch_connected = false;
+                    self.draw_graph_segment_clipped(x_prev, prev_y, bx, by, bounds, &mut stroke);
+                    stroke.restart();
                 }
                 (None, Some(curr_y)) if valid_curr => {
                     let (bx, by) = self.refine_graph_valid_endpoint(
@@ -14228,19 +14245,8 @@ impl Interpreter {
                         x_prev,
                         &mut type_mismatch_found,
                     );
-                    mask_phase = 0;
-                    branch_connected = false;
-                    let (next_phase, consumed) = self.draw_graph_segment_clipped(
-                        bx,
-                        by,
-                        x_curr,
-                        curr_y,
-                        (xmin, xmax, ymin, ymax),
-                        mask_phase,
-                        branch_connected,
-                    );
-                    mask_phase = next_phase;
-                    branch_connected = consumed;
+                    stroke.restart();
+                    self.draw_graph_segment_clipped(bx, by, x_curr, curr_y, bounds, &mut stroke);
                 }
                 _ => {}
             }
@@ -14360,23 +14366,11 @@ impl Interpreter {
         x1: f64,
         y1: f64,
         bounds: (f64, f64, f64, f64),
-        mask_phase: u8,
-        skip_first_pixel: bool,
-    ) -> (u8, bool) {
+        stroke: &mut GraphStroke,
+    ) {
         let (xmin, xmax, ymin, ymax) = bounds;
-        let Some((cx0, cy0, cx1, cy1)) = clip_graph_segment(x0, y0, x1, y1, xmin, xmax, ymin, ymax)
-        else {
-            return (mask_phase, false);
-        };
-        self.graphics.line_between_with_mask_phase(
-            cx0,
-            cy0,
-            cx1,
-            cy1,
-            None,
-            mask_phase,
-            skip_first_pixel,
-        )
+        let clipped = clip_graph_segment(x0, y0, x1, y1, xmin, xmax, ymin, ymax);
+        stroke.segment(&mut self.graphics, clipped);
     }
 
     fn apply_font_background_mode(&mut self, arg: &str) -> BasicResult<()> {
@@ -14453,7 +14447,22 @@ impl Interpreter {
         if !(3..=5).contains(&parts.len()) {
             return Err(self.err(ErrorCode::ArgumentMismatch));
         }
-        let sprite = self.eval_value(&parts[0])?.into_string()?;
+        // Take the image snapshot before coordinates can change a variable.
+        // Preserve the original error order: evaluating the source and its
+        // indexes comes first, but malformed pixels are reported after ALPHA.
+        let source = self.cached_expression(&parts[0])?;
+        let sprite = if let Some(name) = crate::expr::direct_string_variable_name(&source) {
+            self.string_variables.sprite(name)
+        } else if let Some((name, args)) = crate::expr::string_array_access(&source) {
+            crate::expr::with_array_indexes(self, args, |vm, indexes| {
+                let (cells, flat) = vm.string_array_cell(name, indexes)?;
+                Ok(cells.sprite(flat))
+            })
+            .map_err(|e| self.with_current_line(e))?
+        } else {
+            let value = eval_compiled(self, &source).map_err(|e| self.with_current_line(e))?;
+            SpriteImage::decode(&value.into_string()?)
+        };
         let x = self.eval_number(&parts[1])?;
         let y = self.eval_number(&parts[2])?;
         let transparent = parts
@@ -14465,14 +14474,12 @@ impl Interpreter {
             .get(4)
             .map(|s| self.eval_number(s).map(|n| n as i32))
             .transpose()?;
-        if let Some(alpha) = &alpha {
-            let alpha = self.eval_alpha(alpha)?;
-            self.graphics
-                .draw_sprite_with_alpha(&sprite, x, y, transparent, id, hittest, alpha)?;
-        } else {
-            self.graphics
-                .draw_sprite(&sprite, x, y, transparent, id, hittest)?;
-        }
+        let alpha = match &alpha {
+            Some(expr) => self.eval_alpha(expr)?,
+            None => 1.0,
+        };
+        self.graphics
+            .draw_sprite_image(sprite?, x, y, transparent, id, hittest, alpha)?;
         if hittest {
             Ok(())
         } else {
@@ -15564,6 +15571,11 @@ impl Interpreter {
             "READ" => compile_read_targets(trimmed[4..].trim())
                 .map(|targets| CachedCommand::Read(Rc::from(targets)))
                 .unwrap_or_else(|_| CachedCommand::Raw(Rc::from(trimmed))),
+            "MAT" if starts_keyword(upper[3..].trim_start(), "PLOT") => {
+                CompiledMatPlot::compile(trimmed[3..].trim_start()[4..].trim())
+                    .map(|plot| CachedCommand::MatPlot(Rc::new(plot)))
+                    .unwrap_or_else(|_| CachedCommand::Raw(Rc::from(trimmed)))
+            }
             "MAT" => CompiledMatAssignment::compile(trimmed[3..].trim())
                 .map(|compiled| CachedCommand::MatAssignment(Rc::new(compiled)))
                 .unwrap_or_else(|| CachedCommand::Raw(Rc::<str>::from(trimmed))),
@@ -15804,17 +15816,20 @@ impl Interpreter {
         })
     }
 
-    fn eval_value(&mut self, expr: &str) -> BasicResult<Value> {
+    #[inline]
+    fn cached_expression(&mut self, expr: &str) -> BasicResult<Rc<Expr>> {
         let key = expr.trim();
-        let compiled = if let Some(compiled) = self.expression_cache.get(key) {
-            compiled.clone()
-        } else {
-            let compiled =
-                Rc::new(compile_expression(&key).map_err(|e| self.with_current_line(e))?);
-            self.expression_cache
-                .insert(key.to_string(), compiled.clone());
-            compiled
-        };
+        if let Some(compiled) = self.expression_cache.get(key) {
+            return Ok(compiled.clone());
+        }
+        let compiled = Rc::new(compile_expression(key).map_err(|e| self.with_current_line(e))?);
+        self.expression_cache
+            .insert(key.to_string(), compiled.clone());
+        Ok(compiled)
+    }
+
+    fn eval_value(&mut self, expr: &str) -> BasicResult<Value> {
+        let compiled = self.cached_expression(expr)?;
         eval_compiled(self, compiled.as_ref()).map_err(|mut e| {
             if let Some(line) = self.current_line {
                 if e.line.is_none() {
@@ -15826,16 +15841,7 @@ impl Interpreter {
     }
 
     fn eval_number(&mut self, expr: &str) -> BasicResult<f64> {
-        let key = expr.trim();
-        let compiled = if let Some(compiled) = self.expression_cache.get(key) {
-            compiled.clone()
-        } else {
-            let compiled =
-                Rc::new(compile_expression(&key).map_err(|e| self.with_current_line(e))?);
-            self.expression_cache
-                .insert(key.to_string(), compiled.clone());
-            compiled
-        };
+        let compiled = self.cached_expression(expr)?;
         eval_compiled_number(self, compiled.as_ref()).map_err(|mut e| {
             if let Some(line) = self.current_line {
                 if e.line.is_none() {
@@ -16778,6 +16784,9 @@ impl EvalContext for Interpreter {
     }
 
     fn with_string_variable<R, F: FnOnce(&str) -> R>(&mut self, name: &str, f: F) -> Option<R> {
+        if let Some(text) = self.string_variables.get(name) {
+            return Some(f(text));
+        }
         let name = simple_string_variable_name(name)?;
         let text = self
             .string_variables
@@ -16787,12 +16796,28 @@ impl EvalContext for Interpreter {
         Some(f(text))
     }
 
+    fn named_image_dimensions(
+        &mut self,
+        name: &str,
+        indexes: Option<&[i32]>,
+    ) -> BasicResult<(usize, usize)> {
+        if let Some(indexes) = indexes {
+            let (cells, flat) = self.string_array_cell(name, indexes)?;
+            cells.image_dimensions(flat)
+        } else {
+            self.string_variables.image_dimensions(name)
+        }
+    }
+
     fn string_variable_slice(
         &mut self,
         name: &str,
         start: usize,
         count: Option<usize>,
     ) -> Option<BasicResult<String>> {
+        if self.string_variables.contains_key(name) {
+            return Some(Ok(self.string_variables.slice(name, start, count)));
+        }
         let name = simple_string_variable_name(name)?;
         Some(Ok(self.string_variables.slice(&name, start, count)))
     }
@@ -16911,6 +16936,41 @@ impl Interpreter {
         }
         if args.iter().any(|arg| matches!(arg, Value::ArrayRef(_))) {
             return Err(self.err(ErrorCode::TypeMismatch));
+        }
+
+        // A fully prepared numeric body cannot call user code or replace
+        // the table. Preserve exact values and absence, including duplicate
+        // parameter names, by restoring saved slots in reverse order.
+        const INLINE_PARAMS: usize = 4;
+        if params.len() <= INLINE_PARAMS
+            && params.iter().all(|p| !p.ends_with('$'))
+            && args.iter().all(|v| matches!(v, Value::Number(_)))
+        {
+            if let SingleLineFunctionBody::Compiled(compiled) = &body {
+                if let Some(fast) = &compiled.fast_numeric {
+                    let mut saved = [(0usize, 0.0, false); INLINE_PARAMS];
+                    for (n, (param, value)) in params.iter().zip(&args).enumerate() {
+                        let Value::Number(value) = value else {
+                            unreachable!()
+                        };
+                        let index = self.numeric_variables.slot_for_name(param);
+                        let old = &mut self.numeric_variables.slots[index];
+                        saved[n] = (index, old.value, old.present);
+                        old.value = *value;
+                        old.present = true;
+                    }
+                    self.function_call_stack.push(call_name);
+                    let result = fast
+                        .eval(self)
+                        .map(Value::number)
+                        .map_err(|error| self.with_current_line(error));
+                    self.function_call_stack.pop();
+                    for &(index, value, present) in saved[..params.len()].iter().rev() {
+                        self.numeric_variables.slots[index] = NumericSlot { value, present };
+                    }
+                    return result;
+                }
+            }
         }
 
         let mut saved_numeric: Vec<(&str, Option<f64>)> = Vec::with_capacity(params.len());
@@ -24204,6 +24264,17 @@ fn compile_fast_number_expr_tree(expr: &Expr, allow_arrays: bool) -> Option<Fast
                     index0: Box::new(compile_fast_index_expr(index0, allow_arrays)?),
                     index1: Box::new(compile_fast_index_expr(index1, allow_arrays)?),
                 }),
+                args if (3..=MAX_FAST_ARRAY_RANK).contains(&args.len()) => {
+                    let indexes = args
+                        .iter()
+                        .map(|arg| compile_fast_index_expr(arg, allow_arrays))
+                        .collect::<Option<Vec<_>>>()?;
+                    Some(FastNumberExpr::ArrayN {
+                        name: name.as_str().into(),
+                        slot: CachedArraySlot::default(),
+                        indexes: indexes.into_boxed_slice(),
+                    })
+                }
                 _ => None,
             }
         }
@@ -24543,10 +24614,7 @@ fn compile_fill_statement(source: &str) -> BasicResult<CompiledFill> {
 
 fn compile_texture_source(source: &str) -> BasicResult<CompiledTextureSource> {
     let expr = compile_expression(source.trim())?;
-    let var_name = match &expr {
-        Expr::Var(name) if name.ends_with('$') => Some(name.clone()),
-        _ => None,
-    };
+    let var_name = crate::expr::direct_string_variable_name(&expr).map(str::to_owned);
     Ok(CompiledTextureSource { expr, var_name })
 }
 

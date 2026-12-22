@@ -3,6 +3,8 @@
 25 ' 1: 960x540. 2: 1280x720. F: FPS cap. V: VSYNC. U: fullscreen. J: window.
 30 ' World: 10 pixels/metre; oblique orthographic projection, Y compressed to 65%.
 40 ' Physics, banked terrain contacts, mutable pixel mud, timing and audio are BASIC.
+42 ' Tyre mark lifetime. 1 = normal, 0.5 = half as long, 5 = five times as long, 0 = no fading.
+45 MudLifetime=1
 50 CALL setResolution(960)
 60 SCREEN : SCREEN FULL ON : MOUSE OFF
 70 RAD
@@ -139,12 +141,18 @@
 1910   ' Mutable soil: one depth/direction/mixing state per occupied six-pixel patch.
 1920   MaxMark=30000 : MudStep=6
 1940   MudW=INT(MapW/MudStep)+1 : MudH=INT(MapH/MudStep)+1
-1960   TileCols=INT(MapW/256)+1 : TileRows=INT(MapH/256)+1
-1980   DIM Head(TileCols*TileRows),TileExpiry(TileCols*TileRows),MNext(MaxMark),MPrev(MaxMark),MCell(MaxMark),MListed(MaxMark)
+1945   ' At 1x, marks hold for 25 seconds of driving, then fade over 45 to 65 seconds.
+1950   MudHold=25*MudLifetime : SoilRefresh=MIN(3,MudLifetime)
+1955   ' Cache quiet areas in 48x48 RGB tiles without changing the original circuit.
+1960   SoilCells=8 : TileSize=SoilCells*MudStep : SoilDelay=0.04
+1962   ' TileDue is zero for empty tiles, negative while dirty, positive for the next refresh.
+1964   TileCols=INT((MudW-1)/SoilCells)+1 : TileRows=INT((MudH-1)/SoilCells)+1
+1966   DIM TileDue(TileCols*TileRows),TileArt$(TileCols*TileRows)
+1968   DIM SoilIds((SoilCells+2)^2),SoilAlpha((SoilCells+2)^2)
 1990   DIM M1x(MaxMark),M1y(MaxMark),M2x(MaxMark),M2y(MaxMark),M3x(MaxMark),M3y(MaxMark),MGx(MaxMark),MGy(MaxMark)
-2000   DIM MXMin(MaxMark),MXMax(MaxMark),MYMin(MaxMark),MYMax(MaxMark),MCol(MaxMark),MEdge(MaxMark),MBase(MaxMark)
+2000   DIM MCol(MaxMark),MEdge(MaxMark),MBase(MaxMark)
 2010   DIM MGrid(MudW-1,MudH-1),MDepth(MaxMark),MDirX(MaxMark),MDirY(MaxMark),MChurn(MaxMark),MStamp(MaxMark)
-2020   DIM MTouch(MaxMark),MVar(MaxMark),MFade(MaxMark),MFadeDuration(MaxMark),MExpires(MaxMark)
+2020   DIM MTouch(MaxMark),MVar(MaxMark),MFadeDuration(MaxMark)
 2030   MaxDust=60
 2040   DIM DustX(MaxDust-1),DustY(MaxDust-1),DustZ(MaxDust-1),DustVx(MaxDust-1),DustVy(MaxDust-1),DustL(MaxDust-1),DustAge(MaxDust-1)
 2050   INK RGB(230,205,155) : MOVE 34,557 : LABEL "DUSTLINE  /  LOADING LA CANTERA..."
@@ -667,12 +675,6 @@
 8710   RAlong=KeepRAl : RSide=KeepRS
 8730 SUBEND
 8740 ' ----------------------------------------------------------------------
-8750 DEF SUB unlinkPatch
-8760   ' Ring reuse releases ownership; fading alone only removes the draw-list entry.
-8810   CALL unlistPatch
-8840   MGrid(MGx(Mi),MGy(Mi))=0
-8850 SUBEND
-8860 ' ----------------------------------------------------------------------
 8870 DEF SUB stampRut
 8880   LOCAL RutDx, RutDy, RutLen, RutSteps, Rs
 8890   ' Sample wheel motion finely; the direct index gives one owner per soil patch.
@@ -695,24 +697,19 @@
 9130 SUBEND
 9140 ' ----------------------------------------------------------------------
 9150 DEF SUB allocatePatch
-9160   LOCAL OldMC, CellX, CellY, Cell
 9170   MarkIndex=MarkIndex MOD MaxMark+1
 9180   Mi=MarkIndex
-9190   OldMC=MCell(Mi)
-9200   IF OldMC>0 THEN CALL unlinkPatch
+9190   ' Invalidate the old location before reusing a slot in the ring.
+9200   IF MarkCount=MaxMark THEN
+9210     CALL touchSoil
+9215     MGrid(MGx(Mi),MGy(Mi))=0
+9220   ENDIF
 9230   MGx(Mi)=RGx : MGy(Mi)=RGy
 9250   MGrid(RGx,RGy)=Mi
-9260   M1x(Mi)=(RGx+0.5)*MudStep : M1y(Mi)=(RGy+0.5)*MudStep
-9280   CellX=INT(M1x(Mi)/256) : CellY=INT(M1y(Mi)/256)
-9300   Cell=CellY*TileCols+CellX+1
-9310   MCell(Mi)=Cell
 9380   MDepth(Mi)=0 : MChurn(Mi)=0
-9390   MFadeDuration(Mi)=45+(MGx(Mi)*13+MGy(Mi)*7) MOD 21
-9400   MStamp(Mi)=-1 : MTouch(Mi)=MudClock : MVar(Mi)=0 : MFade(Mi)=1 : MExpires(Mi)=MudClock+25+MFadeDuration(Mi)
-9402   CALL listPatch
+9390   MFadeDuration(Mi)=MudLifetime*(45+(RGx*13+RGy*7) MOD 21)
+9400   MStamp(Mi)=-1 : MTouch(Mi)=MudClock : MVar(Mi)=0
 9440   MDirX(Mi)=RutUx : MDirY(Mi)=RutUy
-9460   MXMin(Mi)=M1x(Mi)-7 : MXMax(Mi)=M1x(Mi)+7
-9480   MYMin(Mi)=M1y(Mi)-7 : MYMax(Mi)=M1y(Mi)+7
 9500   MarkCount=MIN(MaxMark,MarkCount+1)
 9510 SUBEND
 9520 ' ----------------------------------------------------------------------
@@ -723,9 +720,7 @@
 9570   MudAge=MAX(0,MudClock-MTouch(Mi))
 9580   ' Reshape only on a new visit, never at every tyre sample or render frame.
 9590   IF MudAge>0.4 THEN CALL renewPatch
-9620   MTouch(Mi)=MudClock : MFade(Mi)=1
-9622   MExpires(Mi)=MudClock+25+MFadeDuration(Mi)
-9630   IF MListed(Mi)=0 THEN CALL listPatch
+9620   MTouch(Mi)=MudClock
 9640   DotRut=MDirX(Mi)*RutUx+MDirY(Mi)*RutUy
 9650   CrossRut=1-ABS(DotRut)
 9660   MDepth(Mi)=MDepth(Mi)*(1-0.55*CrossRut)
@@ -740,8 +735,6 @@
 9790   ' First-pass clods keep their shape; later visits remix this small soil patch.
 9800   MudNoise=(MGx(Mi)*73+MGy(Mi)*137+MVar(Mi)) MOD 97
 9810   M1x(Mi)=MGx(Mi)*MudStep+2+MudNoise MOD 3 : M1y(Mi)=MGy(Mi)*MudStep+2+(MudNoise\3) MOD 3
-9830   MXMin(Mi)=M1x(Mi)-8 : MXMax(Mi)=M1x(Mi)+8
-9850   MYMin(Mi)=M1y(Mi)-8 : MYMax(Mi)=M1y(Mi)+8
 9870   M2x(Mi)=3+MudNoise MOD 4 : M2y(Mi)=2+(MudNoise\4) MOD 4
 9890   M3x(Mi)=(MudNoise\7) MOD 7-3 : M3y(Mi)=(MudNoise\11) MOD 7-3
 9910   Dep=MDepth(Mi) : Churn=MChurn(Mi)
@@ -749,6 +742,7 @@
 9940   MCol(Mi)=RGB(139-31*Dep+17*Churn+MudTone,92-24*Dep+13*Churn+MudTone,58-18*Dep+9*Churn+MudTone)
 9950   MEdge(Mi)=RGB(176+8*Dep-9*Churn+MudTone,126+6*Dep-7*Churn+MudTone,84+5*Dep-5*Churn+MudTone)
 9960   MBase(Mi)=RGB(155-15*Dep+13*Churn+MudTone,107-11*Dep+10*Churn+MudTone,69-8*Dep+7*Churn+MudTone)
+9965   CALL touchSoil
 9970 SUBEND
 9980 ' ----------------------------------------------------------------------
 9990 DEF SUB renewPatch
@@ -918,54 +912,31 @@
 12210 SUBEND
 12220 ' ----------------------------------------------------------------------
 12230 DEF SUB drawWorld
-12240   LOCAL Ix, Iy, SoilPass, Ty, Tx, Cell
-12250   LOCAL Mi, Mx, My, Dx, Dy, Ex
-12260   LOCAL Ey, DustParticle, Dir, U, V, Sx
+12240   LOCAL Ix, Iy, Tx, Ty, Cell, X0, X1
+12250   LOCAL TileX, TileTop, TileState, Dx, Dy
+12260   LOCAL DustParticle, Dir, U, V, Sx
 12270   LOCAL Sy, Shade, GroundY, Pose, ForwardSlope, Cv
 12280   LOCAL Bounce
-12290   ' Keep camera fractions until drawing; integer offsets only select visible tiles.
-12300   Ix=INT(Cx) : Iy=INT(Cy)
-12320   TRECTANGLE Track$,0,0,CanvasW,CanvasH,Cx,MapH-Cy-CanvasH,Cx+CanvasW,MapH-Cy
+12290   ' Align the road and the cached marks to the same pixel as the camera moves.
+12300   Ix=INT(Cx+0.5) : Iy=INT(Cy+0.5)
+12320   TRECTANGLE Track$,0,0,CanvasW,CanvasH,Ix,MapH-Iy-CanvasH,Ix+CanvasW,MapH-Iy
 12330   ORIGIN 0,0,0,CanvasW-1,CanvasH-65,34
-12340   ' Opaque coarse pixels cover painted arrows, wooden planks and kerb colours.
-12342   ' A conservative expiry per tile keeps pruning out of the normal per-patch loop.
-12350   FOR SoilPass=0 TO 2
-12360     FOR Ty=MAX(0,INT((Iy-30)/256)) TO MIN(TileRows-1,INT((Iy+CanvasH+30)/256))
-12370       FOR Tx=MAX(0,INT((Ix-30)/256)) TO MIN(TileCols-1,INT((Ix+CanvasW+30)/256))
-12380         Cell=Ty*TileCols+Tx+1
-12382         IF SoilPass=0 THEN
-12384           IF TileExpiry(Cell)>0 AND MudClock>=TileExpiry(Cell) THEN CALL pruneMudTile
-12386         ENDIF
-12390         Mi=Head(Cell)
-12400         WHILE Mi>0
-12410           IF MXMax(Mi)>=Ix AND MXMin(Mi)<=Ix+CanvasW AND MYMax(Mi)>=Iy AND MYMin(Mi)<=Iy+CanvasH THEN
-12420             ' Untouched clods hold for 25 s, then fade over 45-65 s of driving.
-12430             IF SoilPass=0 THEN MFade(Mi)=MAX(0,MIN(1,1-(MudClock-MTouch(Mi)-25)/MFadeDuration(Mi)))
-12460             IF MFade(Mi)>0 THEN
-12470               IF SoilPass=0 THEN
-12480                 Mx=M1x(Mi)-Cx : My=CanvasH-1-M1y(Mi)+Cy
-12490                 Dx=M2x(Mi) : Dy=M2y(Mi)
-12500                 FRECTANGLE Mx-2,My-1,Mx+Dx-3,My+Dy-2,MCol(Mi) ALPHA MFade(Mi)
-12510               ELSEIF SoilPass=1 THEN
-12520                 IF (MGx(Mi)+MGy(Mi)) MOD 3=0 THEN
-12530                   Mx=M1x(Mi)-Cx : My=CanvasH-1-M1y(Mi)+Cy
-12540                   Ex=M3x(Mi) : Ey=M3y(Mi)
-12550                   FRECTANGLE Mx+Ex-1,My+Ey-1,Mx+Ex+1,My+Ey+1,MBase(Mi) ALPHA MFade(Mi)
-12560                 ENDIF
-12570               ELSE
-12580                 IF (MGx(Mi)*3+MGy(Mi)) MOD 5=0 THEN
-12590                   Mx=M1x(Mi)-Cx : My=CanvasH-1-M1y(Mi)+Cy
-12600                   Ex=M3x(Mi) : Ey=M3y(Mi)
-12610                   FRECTANGLE Mx+Ex,My+Ey,Mx+Ex+2,My+Ey+1,MEdge(Mi) ALPHA MFade(Mi)
-12612                 ENDIF
-12614               ENDIF
-12620             ENDIF
-12630           ENDIF
-12640           Mi=MNext(Mi)
-12650         WEND
-12660       NEXT Tx
-12670     NEXT Ty
-12680   NEXT SoilPass
+12340   ' Capture only the road and its marks, before dust, cars or the HUD.
+12350   X0=INT(Ix/TileSize) : X1=MIN(TileCols-1,INT((Ix+CanvasW-1)/TileSize))
+12360   FOR Ty=INT((Iy+64)/TileSize) TO MIN(TileRows-1,INT((Iy+CanvasH-35)/TileSize))
+12370     TileTop=CanvasH-1+Iy-Ty*TileSize
+12380     FOR Tx=X0 TO X1
+12390       Cell=1+Ty*TileCols+Tx : TileState=TileDue(Cell)
+12400       IF TileState<>0 THEN
+12410         TileX=Tx*TileSize-Ix
+12420         IF TileState>MudClock THEN
+12430           TRECTANGLE TileArt$(Cell),TileX,TileTop-TileSize,TileX+TileSize,TileTop
+12440         ELSE
+12450           CALL paintSoil
+12460         ENDIF
+12470       ENDIF
+12480     NEXT Tx
+12490   NEXT Ty
 12690   PENWIDTH 1
 12700   FOR DustParticle=0 TO MaxDust-1
 12710     IF DustL(DustParticle)>0 THEN
@@ -1263,39 +1234,18 @@
 16612   MOVE 458,510 : LABEL CapText$
 16620   ORIGIN
 16630 SUBEND
-16640 ' Draw-list membership is independent of the persistent soil owner in MGrid.
-16650 DEF SUB listPatch
-16660   LOCAL ListCell
-16670   IF MListed(Mi) THEN EXIT SUB
-16680   ListCell=MCell(Mi)
-16690   MPrev(Mi)=0 : MNext(Mi)=Head(ListCell)
-16700   IF Head(ListCell)>0 THEN MPrev(Head(ListCell))=Mi
-16710   Head(ListCell)=Mi : MListed(Mi)=1
-16712   IF TileExpiry(ListCell)=0 OR MExpires(Mi)<TileExpiry(ListCell) THEN TileExpiry(ListCell)=MExpires(Mi)
-16720 SUBEND
-16730 DEF SUB unlistPatch
-16740   LOCAL ListCell
-16750   IF MListed(Mi)=0 THEN EXIT SUB
-16760   ListCell=MCell(Mi)
-16770   IF MPrev(Mi)>0 THEN MNext(MPrev(Mi))=MNext(Mi) ELSE Head(ListCell)=MNext(Mi)
-16780   IF MNext(Mi)>0 THEN MPrev(MNext(Mi))=MPrev(Mi)
-16790   MPrev(Mi)=0 : MNext(Mi)=0 : MListed(Mi)=0
-16792   IF Head(ListCell)=0 THEN TileExpiry(ListCell)=0
-16800 SUBEND
-16810 DEF SUB pruneMudTile
-16820   LOCAL Mi, NextMi, NextExpiry
-16830   Mi=Head(Cell) : NextExpiry=0
-16840   WHILE Mi>0
-16850     NextMi=MNext(Mi)
-16860     IF MudClock>=MExpires(Mi) THEN
-16870       MFade(Mi)=0 : CALL unlistPatch
-16880     ELSE
-16890       IF NextExpiry=0 OR MExpires(Mi)<NextExpiry THEN NextExpiry=MExpires(Mi)
-16900     ENDIF
-16910     Mi=NextMi
-16920   WEND
-16930   TileExpiry(Cell)=NextExpiry
-16940 SUBEND
+16640 ' A clod can spill one grid cell into the next tile. Invalidate both sides of a seam.
+16650 DEF SUB touchSoil
+16660   LOCAL Tx, Ty, X0, X1
+16670   X0=MAX(0,INT((MGx(Mi)-1)/SoilCells))
+16680   X1=MIN(TileCols-1,INT((MGx(Mi)+1)/SoilCells))
+16685   ' Defer the snapshot briefly while the wheels are still changing the soil.
+16690   FOR Ty=MAX(0,INT((MGy(Mi)-1)/SoilCells)) TO MIN(TileRows-1,INT((MGy(Mi)+1)/SoilCells))
+16700     FOR Tx=X0 TO X1
+16710       TileDue(1+Ty*TileCols+Tx)=-MudClock-SoilDelay
+16720     NEXT Tx
+16730   NEXT Ty
+16740 SUBEND
 16950 ' The canvas can change during a run. Keep the camera centred on the same world point.
 16960 DEF SUB setResolution(NewWidth)
 16970   LOCAL OldWidth,OldHeight
@@ -1310,3 +1260,76 @@
 17060   CALL resetPerformance
 17070   PrevT=TIME
 17080 SUBEND
+17100 ' Draw a tile in three layers. The extra grid cell on each side covers overlapping clods.
+17110 ' Only complete tiles can be reused. A one-pixel clip needs drawMargin instead of ORIGIN.
+17120 DEF SUB paintSoil
+17130   LOCAL X0, Y0, WorldTop, Xs, Xe, SoilY, SoilX, I, Mi, Seen, NextFade
+17140   LOCAL Mx, My, Age, Opacity, XL, XR, YT, YB, Edge
+17150   X0=Tx*SoilCells : Y0=Ty*SoilCells
+17160   WorldTop=CanvasH-1+Iy
+17170   XL=MAX(0,TileX) : XR=MIN(CanvasW-1,TileX+TileSize-1)
+17180   YT=MIN(CanvasH-65,TileTop) : YB=MAX(34,TileTop-TileSize+1)
+17190   Edge=(XL=XR OR YB=YT)
+17200   IF Edge=0 THEN ORIGIN 0,0,XL,XR,YT,YB
+17210   Xs=MAX(0,X0-1) : Xe=MIN(MudW-1,X0+SoilCells)
+17220   Seen=0 : NextFade=1E12
+17230   FOR SoilY=MAX(0,Y0-1) TO MIN(MudH-1,Y0+SoilCells)
+17240     FOR SoilX=Xs TO Xe
+17250       Mi=MGrid(SoilX,SoilY)
+17260       IF Mi>0 THEN
+17270         Opacity=1
+17280         IF MudLifetime>0 THEN
+17290           Age=MudClock-MTouch(Mi)-MudHold
+17300           IF Age<0 THEN
+17310             NextFade=MIN(NextFade,MudClock-Age+SoilRefresh)
+17320           ELSE
+17330             Opacity=MAX(0,1-Age/MFadeDuration(Mi))
+17340             IF Opacity>0 THEN NextFade=MIN(NextFade,MudClock+SoilRefresh)
+17350           ENDIF
+17360         ENDIF
+17370         IF Opacity>0 THEN
+17380           Seen=Seen+1 : SoilIds(Seen)=Mi : SoilAlpha(Seen)=Opacity
+17390           Mx=M1x(Mi)-Ix : My=WorldTop-M1y(Mi)
+17400           IF Edge THEN
+17410             CALL drawMargin(Mx-2,My-1,Mx+M2x(Mi)-3,My+M2y(Mi)-2,MCol(Mi),Opacity)
+17420           ELSE
+17430             FRECTANGLE Mx-2,My-1,Mx+M2x(Mi)-3,My+M2y(Mi)-2,MCol(Mi) ALPHA Opacity
+17440           ENDIF
+17450         ENDIF
+17460       ENDIF
+17470     NEXT SoilX
+17480   NEXT SoilY
+17490   FOR I=1 TO Seen
+17500     Mi=SoilIds(I)
+17510     IF (MGx(Mi)+MGy(Mi)) MOD 3=0 THEN
+17520       Mx=M1x(Mi)-Ix+M3x(Mi) : My=WorldTop-M1y(Mi)+M3y(Mi)
+17530       IF Edge THEN
+17540         CALL drawMargin(Mx-1,My-1,Mx+1,My+1,MBase(Mi),SoilAlpha(I))
+17550       ELSE
+17560         FRECTANGLE Mx-1,My-1,Mx+1,My+1,MBase(Mi) ALPHA SoilAlpha(I)
+17570       ENDIF
+17580     ENDIF
+17590   NEXT I
+17600   FOR I=1 TO Seen
+17610     Mi=SoilIds(I)
+17620     IF (MGx(Mi)*3+MGy(Mi)) MOD 5=0 THEN
+17630       Mx=M1x(Mi)-Ix+M3x(Mi) : My=WorldTop-M1y(Mi)+M3y(Mi)
+17640       IF Edge THEN
+17650         CALL drawMargin(Mx,My,Mx+2,My+1,MEdge(Mi),SoilAlpha(I))
+17660       ELSE
+17670         FRECTANGLE Mx,My,Mx+2,My+1,MEdge(Mi) ALPHA SoilAlpha(I)
+17680       ENDIF
+17690     ENDIF
+17700   NEXT I
+17710   ' Restore the world clip for the particles, car and remaining tiles.
+17720   ORIGIN 0,0,0,CanvasW-1,CanvasH-65,34
+17730   IF Seen=0 THEN TileDue(Cell)=0 : TileArt$(Cell)="" : EXIT SUB
+17740   IF MudClock<-TileState THEN EXIT SUB
+17750   IF XR-XL+1<>TileSize OR YT-YB+1<>TileSize THEN EXIT SUB
+17760   TileArt$(Cell)=SPRITE$(XL,YB,XR,YT)
+17770   TileDue(Cell)=NextFade
+17780 SUBEND
+17790 DEF SUB drawMargin(Lx,By,Rx,Uy,Hue,Fade)
+17800   IF Lx>XR OR Rx<XL OR By>YT OR Uy<YB THEN EXIT SUB
+17810   FRECTANGLE MAX(Lx,XL),MAX(By,YB),MIN(Rx,XR),MIN(Uy,YT),Hue ALPHA Fade
+17820 SUBEND

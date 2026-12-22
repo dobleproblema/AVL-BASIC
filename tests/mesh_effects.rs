@@ -111,12 +111,9 @@ T$="2x1@RGBA:ff00007f00ff0080":MESHID 9:TMESH T$,D,V,F,UV SCENE:FRAME"#;
     );
     assert_eq!(value(&mut vm, "MESHPICK(300,240)"), 2.);
     assert_eq!(value(&mut vm, "MESHPICK(340,240)"), 9.);
-    assert_eq!(
-        vm.process_immediate("TRECTANGLE T$,0,0,10,10")
-            .unwrap_err()
-            .code,
-        ErrorCode::InvalidValue
-    );
+    run(&mut vm, "TRECTANGLE T$,0,0,10,10");
+    assert_eq!(value(&mut vm, "TEST(2,5)"), 0x7f0000 as f64);
+    assert_eq!(value(&mut vm, "TEST(8,5)"), 0x008000 as f64);
     run(&mut vm, r#"T$="1x1:ffffff":TRECTANGLE T$,0,0,10,10"#);
     assert_eq!(value(&mut vm, "TEST(5,5)"), 0xffffff as f64);
 }

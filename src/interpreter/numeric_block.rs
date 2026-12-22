@@ -5,19 +5,31 @@ use super::*;
 
 const REGISTERS: usize = 32;
 const MAX_STATEMENTS: usize = 8;
+// Includes the store but not the scalar inputs loaded at block entry.
+const MIN_SINGLE_INSTRUCTIONS: usize = 5;
 
 #[derive(Debug, Clone, Copy)]
 enum Instruction {
     EnterLine(i32),
     Literal(u8, f64),
-    Load(u8, u8),
     Read(u8, u8, u8),
+    CheckIndex(u8),
+    Read2(u8, u8, u8, u8),
+    Write2(u8, u8, u8, u8),
     Binary(u8, BinaryOp, u8, u8),
+    // A literal fits in the same space as the standalone Literal instruction.
+    BinaryLiteral(u8, BinaryOp, u8, f64),
     Unary(u8, UnaryOp, u8),
     Function(u8, FastNumberFunction, u8),
     CachedTrig(u8, u8, u8),
     Store(u8, u8),
     Write(u8, u8, u8),
+}
+
+#[derive(Debug, Clone)]
+struct ScalarInput {
+    scalar: u8,
+    slot: Cell<usize>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -26,6 +38,7 @@ pub(super) struct Plan {
     // Cross-line blocks retain all original command locations and the fall-through.
     pub(super) positions: Vec<Cursor>,
     code: Vec<Instruction>,
+    inputs: Vec<ScalarInput>,
     scalar_names: Vec<String>,
     scalar_slots: Vec<Cell<usize>>,
     scalar_table_id: Cell<u64>,
@@ -61,6 +74,15 @@ impl TrigSite {
     }
 }
 
+#[inline(always)]
+fn read_index(raw: f64) -> BasicResult<i32> {
+    let index = raw as i32;
+    if raw != f64::from(index) && raw.fract() != 0.0 {
+        return Err(BasicError::new(ErrorCode::InvalidIndex));
+    }
+    Ok(index)
+}
+
 impl Plan {
     #[cold]
     fn bind_scalar_slots(&self, variables: &mut NumericVariables) {
@@ -68,9 +90,18 @@ impl Plan {
             // A slot reserved by name remains absent until BASIC assigns it.
             slot.set(variables.slot_for_name(name));
         }
+        for input in &self.inputs {
+            input.slot.set(self.scalar_slots[input.scalar as usize].get());
+        }
         self.scalar_table_id.set(variables.table_id);
     }
 
+    // Keep the numeric dispatch loop aligned independently of other generated code.
+    // SAFETY: this function-only PE section is read/execute, never writable.
+    #[cfg_attr(
+        all(windows, target_arch = "x86_64", target_env = "msvc"),
+        unsafe(link_section = ".avlcalc")
+    )]
     #[inline(never)]
     pub(super) fn execute(
         &self,
@@ -82,27 +113,52 @@ impl Plan {
         if self.scalar_table_id.get() != interpreter.numeric_variables.table_id {
             self.bind_scalar_slots(&mut interpreter.numeric_variables);
         }
+        // Input slots keep the values from entry to the block. The builder
+        // forwards all subsequent writes through current_values. Outside FN
+        // these loads have no side effects and cannot raise a BASIC error.
+        for (dst, input) in values.iter_mut().rev().zip(&self.inputs) {
+            *dst = interpreter.numeric_variables.get_resolved_or_zero(input.slot.get());
+        }
         for &instruction in &self.code {
             match instruction {
                 Instruction::EnterLine(number) => interpreter.current_line = Some(number),
                 Instruction::Literal(out, number) => values[out as usize] = number,
-                Instruction::Load(out, scalar) => {
-                    let slot = self.scalar_slots[scalar as usize].get();
-                    values[out as usize] = interpreter.numeric_variables.get_resolved_or_zero(slot);
-                }
                 Instruction::Read(out, array, index) => {
                     let (name, slot) = &self.arrays[array as usize];
-                    let raw = values[index as usize];
-                    let index = raw as i32;
-                    if raw != f64::from(index) && raw.fract() != 0.0 {
-                        return Err(BasicError::new(ErrorCode::InvalidIndex));
-                    }
+                    let index = read_index(values[index as usize])?;
                     values[out as usize] =
                         interpreter.get_array_number_cached_1d(name, slot, index)?;
+                }
+                Instruction::CheckIndex(index) => {
+                    read_index(values[index as usize])?;
+                }
+                Instruction::Read2(out, array, row, col) => {
+                    let (name, slot) = &self.arrays[array as usize];
+                    let row = read_index(values[row as usize])?;
+                    let col = read_index(values[col as usize])?;
+                    values[out as usize] =
+                        interpreter.get_array_number_cached_2d(name, slot, row, col)?;
+                }
+                Instruction::Write2(array, row, col, value) => {
+                    let (name, slot) = &self.arrays[array as usize];
+                    let indexes = [values[row as usize] as i32, values[col as usize] as i32];
+                    interpreter.assign_compiled_numeric_array_value(
+                        name,
+                        slot,
+                        &indexes,
+                        values[value as usize],
+                    )?;
+                    cursor.cmd_idx += 1;
+                    if console::interrupt_requested() {
+                        return Ok(());
+                    }
                 }
                 Instruction::Binary(out, op, left, right) => {
                     values[out as usize] =
                         eval_fast_binary(op, values[left as usize], values[right as usize])?;
+                }
+                Instruction::BinaryLiteral(out, op, left, right) => {
+                    values[out as usize] = eval_fast_binary(op, values[left as usize], right)?;
                 }
                 Instruction::Unary(out, op, operand) => {
                     values[out as usize] = eval_fast_unary(op, values[operand as usize]);
@@ -157,7 +213,7 @@ struct Builder {
 
 impl Builder {
     fn register(&mut self) -> Option<u8> {
-        if self.registers >= REGISTERS {
+        if self.registers + self.plan.inputs.len() >= REGISTERS {
             return None;
         }
         let register = self.registers as u8;
@@ -204,18 +260,46 @@ impl Builder {
                 if let Some(reg) = self.current_values[scalar as usize] {
                     return Some(reg);
                 }
-                let out = self.register()?;
+                // Reserve inputs contiguously from the top of the register file.
+                if self.registers + self.plan.inputs.len() >= REGISTERS {
+                    return None;
+                }
+                let out = (REGISTERS - self.plan.inputs.len() - 1) as u8;
                 self.current_values[scalar as usize] = Some(out);
-                Instruction::Load(out, scalar)
+                self.plan.inputs.push(ScalarInput {
+                    scalar,
+                    slot: Cell::new(0),
+                });
+                return Some(out);
             }
             Expr::Binary { op, left, right } => {
                 let left = self.expression(left)?;
-                let right = self.expression(right)?;
-                Instruction::Binary(self.register()?, *op, left, right)
+                // Skip a register write, a read and a dispatch for expressions
+                // like x / 2. Keep the operation itself at its original site.
+                if let Expr::Number(n) = right.as_ref() {
+                    Instruction::BinaryLiteral(self.register()?, *op, left, *n)
+                } else {
+                    let right = self.expression(right)?;
+                    Instruction::Binary(self.register()?, *op, left, right)
+                }
             }
             Expr::Unary { op, expr } => {
                 let operand = self.expression(expr)?;
                 Instruction::Unary(self.register()?, *op, operand)
+            }
+            Expr::ArrayOrCall { args, name, kind }
+                if args.len() == 2 && *kind == ArrayOrCallKind::Array && !name.ends_with('$') =>
+            {
+                let row = self.expression(&args[0])?;
+                // A failed row conversion must precede any error or implicit DIM
+                // in the column expression. Plain scalar loads cannot fail here.
+                if !matches!(&args[1], Expr::Number(_))
+                    && !matches!(&args[1], Expr::Var(name) if name != "RND")
+                {
+                    self.plan.code.push(Instruction::CheckIndex(row));
+                }
+                let col = self.expression(&args[1])?;
+                Instruction::Read2(self.register()?, self.array(name), row, col)
             }
             Expr::ArrayOrCall { args, name, kind } if args.len() == 1 => {
                 let operand = self.expression(&args[0])?;
@@ -259,6 +343,16 @@ impl Builder {
                 let scalar = self.scalar(name);
                 self.current_values[scalar as usize] = Some(value);
                 Instruction::Store(scalar, value)
+            }
+            CompiledLValue::Array {
+                name,
+                is_string: false,
+                indexes,
+                ..
+            } if indexes.len() == 2 => {
+                let row = self.expression(&indexes[0].expr)?;
+                let col = self.expression(&indexes[1].expr)?;
+                Instruction::Write2(self.array(name), row, col, value)
             }
             CompiledLValue::Array {
                 name,
@@ -332,7 +426,13 @@ pub(super) fn prepare(lines: &mut [Rc<[Rc<CachedCommand>]>], numbers: &[i32]) ->
                 start.cmd_idx += 1;
                 continue;
             };
-            if positions.len() >= 2 && crosses_lines == (last.line_idx != start.line_idx) {
+            // Long standalone numerical expressions also amortize the block
+            // dispatch, even if a loop boundary prevents a second statement.
+            let substantial =
+                positions.len() == 1 && builder.plan.code.len() >= MIN_SINGLE_INSTRUCTIONS;
+            if (positions.len() >= 2 || substantial)
+                && crosses_lines == (last.line_idx != start.line_idx)
+            {
                 if crosses_lines {
                     positions.push(Cursor { cmd_idx: last.cmd_idx + 1, ..last });
                     builder.plan.positions = positions;
@@ -359,6 +459,29 @@ pub(super) fn prepare(lines: &mut [Rc<[Rc<CachedCommand>]>], numbers: &[i32]) ->
         tagged.insert(idx);
     }
     tagged
+}
+
+#[cfg(test)]
+#[test]
+fn literal_operands_keep_order_and_resume_at_the_next_assignment() {
+    let mut vm = Interpreter::new();
+    vm.program
+        .load_text(
+            "10 ON ERROR GOTO 90\n20 X=5:A=X*3+2\n30 B=A/0:C=A-7\n\
+             40 D=C MOD 4:E=20/C\n50 PRINT A;B;C;D;E:END\n90 PRINT ERR;ERL:RESUME NEXT",
+        )
+        .unwrap();
+    vm.rebuild_command_cache();
+    let line = vm.line_index_cache[&20];
+    let CachedCommand::NumericBlock { plan, .. } = vm.compiled_line_cache[line][0].as_ref() else {
+        panic!("expected numeric assignments across lines")
+    };
+    assert!(plan.code.iter().any(|op| matches!(
+        op,
+        Instruction::BinaryLiteral(_, BinaryOp::Div, _, n) if *n == 0.0
+    )));
+    vm.run_loaded().unwrap();
+    assert_eq!(vm.take_output(), " 6  30\n 17  0  10  2  2\n");
 }
 
 #[cfg(test)]

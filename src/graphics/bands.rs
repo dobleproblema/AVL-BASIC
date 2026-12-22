@@ -195,8 +195,22 @@ impl Extent {
             .saturating_add((right + 1 - left) * (top + 1 - bottom));
     }
 
+    // D(x, y) stores consecutive f64 rows in each column. Bands are split
+    // top down in multiples of eight rows. Align their upper end so workers
+    // don't share a cache line at every column along a band boundary.
+    // Only the storage grows. Each triangle retains its own clipping bounds.
+    fn align_texture_bands(&mut self, height: usize, depth: &[f64]) {
+        if height.is_multiple_of(8) {
+            let end = self.hi + 1;
+            let pad = depth[end..].as_ptr().align_offset(64);
+            if pad <= height - end {
+                self.hi += pad;
+            }
+        }
+    }
+
     pub(super) fn draw(
-        self,
+        mut self,
         graphics: &mut Graphics,
         depth: &mut [f64],
         budget: usize,
@@ -223,6 +237,9 @@ impl Extent {
         } else {
             2
         };
+        if budget == TEXTURE {
+            self.align_texture_bands(graphics.height, depth);
+        }
         self.draw_bands(graphics, depth, workers, jobs_per_worker, draw);
         true
     }
@@ -284,5 +301,31 @@ impl Extent {
         }
         run(&mut jobs, workers, draw);
         graphics.buffer_dirty |= jobs.iter().any(|b| b.changed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Extent;
+
+    #[test]
+    fn texture_bands_align_each_depth_column_without_leaving_the_canvas() {
+        let data = vec![0.0; 224 * 5 + 8];
+        for offset in 0..8 {
+            let depth = &data[offset..][..224 * 5];
+            let mut extent = Extent::default();
+            extent.add(1, 4, 7, 183);
+            extent.align_texture_bands(219, depth);
+            assert_eq!(extent.hi, 183);
+            extent.align_texture_bands(224, depth);
+            assert!((183..=190).contains(&extent.hi));
+            for col in depth.as_chunks::<224>().0 {
+                let split = extent.hi + 1 - 32;
+                assert_eq!(col[split..].as_ptr().align_offset(64), 0);
+            }
+            extent.add(1, 4, 7, 223);
+            extent.align_texture_bands(224, depth);
+            assert_eq!(extent.hi, 223);
+        }
     }
 }

@@ -1,5 +1,6 @@
 use avl_basic::{ErrorCode, Interpreter};
 use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::{tempdir, TempDir};
 
 fn setup() -> (TempDir, Interpreter) {
@@ -367,6 +368,109 @@ fn cli_program_in_current_directory_resolves_data_paths() {
     );
 }
 
+fn run_cli(launch: &Path, program: &Path) -> Vec<u8> {
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_avl-basic"))
+        .current_dir(launch)
+        .env("AVL_BASIC_WINDOW", "0")
+        .arg(program)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{program:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output.stdout
+}
+
+#[test]
+fn cli_external_program_uses_its_own_directory_as_the_virtual_root() {
+    let temp = tempdir().unwrap();
+    let launch = temp.path().join("launch");
+    let project = temp.path().join("other project");
+    fs::create_dir(&launch).unwrap();
+    fs::create_dir_all(project.join("sub")).unwrap();
+    avl_basic::Graphics::save_gscr_png("1x1:112233", &project.join("tile.png")).unwrap();
+    avl_basic::Graphics::save_gscr_png("1x1:ffffff", &launch.join("tile.png")).unwrap();
+    fs::write(
+        project.join("main.bas"),
+        concat!(
+            "10 BLOAD \"tile.png\",Tile$\n",
+            "20 PRINT Tile$\n",
+            "30 CHAIN \"sub/next.bas\"\n",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        project.join("sub/next.bas"),
+        concat!(
+            "10 BLOAD \"/tile.png\",Tile$\n",
+            "20 PRINT Tile$\n",
+            "30 OPEN \"/out.txt\" FOR OUTPUT AS #1\n",
+            "40 WRITE #1,42 : CLOSE\n",
+            "50 ON ERROR GOTO 80\n",
+            "60 OPEN \"../../outside.txt\" FOR OUTPUT AS #1\n",
+            "70 END\n",
+            "80 PRINT ERR\n",
+        ),
+    )
+    .unwrap();
+    for program in [
+        project.join("main.bas"),
+        PathBuf::from("../other project/main.bas"),
+    ] {
+        assert_eq!(
+            run_cli(&launch, &program),
+            b"1x1:112233\n1x1:112233\n 26\n",
+            "{program:?}"
+        );
+        assert_eq!(fs::read(project.join("out.txt")).unwrap(), b"42\n");
+        assert!(!launch.join("out.txt").exists());
+        assert!(!temp.path().join("outside.txt").exists());
+        fs::remove_file(project.join("out.txt")).unwrap();
+    }
+}
+
+#[test]
+fn cli_program_in_subdirectory_keeps_the_launch_root() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().join("launch");
+    let sub = root.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let shared = temp.path().join("shared");
+    fs::create_dir(&shared).unwrap();
+    mount_directory(&shared, &root.join("samples"));
+    fs::write(root.join("next.bas"), "10 PRINT \"ROOT\"\n").unwrap();
+    fs::write(sub.join("next.bas"), "10 PRINT \"SUB\"\n").unwrap();
+    fs::write(sub.join("main.bas"), "10 CHAIN \"/next.bas\"\n").unwrap();
+    fs::copy(sub.join("main.bas"), shared.join("main.bas")).unwrap();
+    for program in [
+        sub.join("main.bas"),
+        PathBuf::from("sub/main.bas"),
+        PathBuf::from("../launch/sub/main.bas"),
+        PathBuf::from("../launch/samples/main.bas"),
+    ] {
+        assert_eq!(run_cli(&root, &program), b"ROOT\n", "{program:?}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_parent_after_symlink_uses_the_directory_opened_by_the_host() {
+    let launch = tempdir().unwrap();
+    let project = tempdir().unwrap();
+    let sub = project.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    mount_directory(&sub, &launch.path().join("alias"));
+    fs::write(project.path().join("main.bas"), "10 CHAIN \"/next.bas\"\n").unwrap();
+    fs::write(project.path().join("next.bas"), "10 PRINT \"PROJECT\"\n").unwrap();
+    fs::write(launch.path().join("next.bas"), "10 PRINT \"LAUNCH\"\n").unwrap();
+    assert_eq!(
+        run_cli(launch.path(), Path::new("alias/../main.bas")),
+        b"PROJECT\n"
+    );
+}
+
 #[test]
 fn immediate_program_commands_follow_cd_after_run_and_stop() {
     let (directory, mut i) = setup();
@@ -460,6 +564,96 @@ fn mounted_directories_support_data_and_alias_identity_without_logical_root_esca
     command(&mut i, "OPEN \"mixed.csv\" FOR INPUT AS #1");
     command(&mut i, "LINE INPUT #1,S$:PRINT S$");
     assert_eq!(i.take_output(), "found\n");
+}
+
+#[test]
+fn cli_program_in_mounted_directory_resolves_images_and_logical_parent() {
+    use std::path::PathBuf;
+
+    let runtime = tempdir().unwrap();
+    let external = tempdir().unwrap();
+    let shared = external.path().join("shared");
+    let samples = runtime.path().join("samples");
+    fs::create_dir_all(shared.join("assets")).unwrap();
+    mount_directory(&shared, &samples);
+    fs::write(
+        shared.join("demo.bas"),
+        concat!(
+            "10 BSAVE \"assets/tile.png\",\"1x1:112233\"\n",
+            "20 BLOAD \"assets/tile.png\",Tile$\n",
+            "30 PRINT Tile$\n",
+            "40 BSAVE \"../copy.png\",Tile$\n",
+        ),
+    )
+    .unwrap();
+    for program in [
+        PathBuf::from("samples/demo.bas"),
+        samples.join("demo.bas"),
+        #[cfg(windows)]
+        PathBuf::from(samples.join("demo.bas").as_os_str().to_ascii_uppercase()),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_avl-basic"))
+            .current_dir(runtime.path())
+            .env("AVL_BASIC_WINDOW", "0")
+            .arg(&program)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{program:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"1x1:112233\n");
+        assert_eq!(
+            fs::read(runtime.path().join("copy.png")).unwrap(),
+            fs::read(shared.join("assets/tile.png")).unwrap()
+        );
+        assert!(!external.path().join("copy.png").exists());
+        fs::remove_file(runtime.path().join("copy.png")).unwrap();
+    }
+}
+
+#[test]
+fn cli_program_in_mounted_directory_can_import_and_chain() {
+    let runtime = tempdir().unwrap();
+    let shared = tempdir().unwrap();
+    mount_directory(shared.path(), &runtime.path().join("samples"));
+    fs::write(
+        shared.path().join("main.bas"),
+        "10 IMPORT \"lib.bas\" AS Lib\n20 PRINT Lib.FNValue(41)\n30 CHAIN \"../next.bas\"\n",
+    )
+    .unwrap();
+    fs::write(shared.path().join("lib.bas"), "10 DEF FNValue(N)=N+1\n").unwrap();
+    fs::write(runtime.path().join("next.bas"), "10 PRINT \"ROOT\"\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_avl-basic"))
+        .current_dir(runtime.path())
+        .arg("./samples/main.bas")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, b" 42\nROOT\n");
+}
+
+#[test]
+fn internal_directory_mount_keeps_its_logical_parent_for_cd_and_run() {
+    let (directory, mut i) = setup();
+    let root = directory.path();
+    let shared = root.join("nested").join("shared");
+    fs::create_dir_all(&shared).unwrap();
+    mount_directory(&shared, &root.join("samples"));
+    fs::write(shared.join("main.bas"), "10 CHAIN \"../next.bas\"\n").unwrap();
+    fs::write(root.join("next.bas"), "10 PRINT \"ROOT\"\n").unwrap();
+    fs::write(root.join("nested/next.bas"), "10 PRINT \"PHYSICAL\"\n").unwrap();
+
+    command(&mut i, "CD \"samples\"");
+    command(&mut i, "CD \"..\"");
+    assert_eq!(i.current_dir, root.canonicalize().unwrap());
+    command(&mut i, "RUN \"samples/main.bas\"");
+    assert_eq!(i.take_output(), "ROOT\n");
 }
 
 #[test]

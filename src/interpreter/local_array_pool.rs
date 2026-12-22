@@ -49,6 +49,9 @@ impl LocalArrayPool {
         array.clear_debug_write();
         array.debug_before = Default::default();
         array.debug_binding_id.set(0);
+        if let ArrayData::Str(values) = &mut array.data {
+            values.clear_image_cache();
+        }
         let retained_bytes = array_retained_bytes(&array);
         if retained_bytes > max_bytes || max_arrays == 0 {
             return;
@@ -84,9 +87,7 @@ fn array_retained_bytes(array: &ArrayValue) -> usize {
     let data_bytes = match &array.data {
         ArrayData::Number(values) => values.capacity().saturating_mul(std::mem::size_of::<f64>()),
         ArrayData::Str(values) => values.iter().fold(
-            values
-                .capacity()
-                .saturating_mul(std::mem::size_of::<String>()),
+            values.len().saturating_mul(std::mem::size_of::<String>()),
             |bytes, value| bytes.saturating_add(value.capacity()),
         ),
     };

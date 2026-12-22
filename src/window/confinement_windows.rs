@@ -78,9 +78,9 @@ struct PhysicalCoordinates {
 impl PhysicalCoordinates {
     fn enter() -> Result<Self, String> {
         let set_thread = dpi_api()?.set_thread;
-        // Only the immediate ClipCursor/GetClipCursor/system-metrics call is
-        // physical. Do not create windows, pump events or read minifb input in
-        // this scope, and never change process/window DPI awareness.
+        // Scope physical coordinates to the immediate Win32 calls. Do not
+        // create windows, pump events or read minifb input in this scope,
+        // and never change process/window DPI awareness.
         let previous = unsafe { set_thread(-3isize as *mut c_void) }; // PER_MONITOR_AWARE
         if previous.is_null() {
             Err("Could not select physical pointer coordinates".into())
@@ -108,6 +108,21 @@ extern "system" {
     fn IsIconic(window: *mut c_void) -> i32;
     fn GetSystemMetrics(index: i32) -> i32;
     fn ClientToScreen(window: *mut c_void, point: *mut Point) -> i32;
+}
+
+/// Measure the client in monitor pixels without changing how minifb
+/// creates the HWND or interprets its input coordinates.
+pub(in crate::window) fn physical_client_size(window: *mut c_void) -> Option<(usize, usize)> {
+    let _coordinates = PhysicalCoordinates::enter().ok()?;
+    client_size(window)
+}
+
+fn client_size(window: *mut c_void) -> Option<(usize, usize)> {
+    let mut rect = Rect::default();
+    if unsafe { GetClientRect(window, &mut rect) } == 0 || rect.right <= 0 || rect.bottom <= 0 {
+        return None;
+    }
+    Some((rect.right as usize, rect.bottom as usize))
 }
 
 /// Read the integer physical position before converting it to this HWND's
@@ -247,17 +262,7 @@ pub(super) fn cleanup(window: *mut c_void) {
 }
 
 fn bounds(window: *mut c_void, logical: (usize, usize)) -> Option<Rect> {
-    let mut client = Rect::default();
-    if unsafe { GetClientRect(window, &mut client) } == 0 {
-        return None;
-    }
-    let viewport = PresentationViewport::fit(
-        logical,
-        (
-            usize::try_from(client.right).ok()?,
-            usize::try_from(client.bottom).ok()?,
-        ),
-    )?;
+    let viewport = PresentationViewport::fit(logical, client_size(window)?)?;
     // Convert the first and LAST VALID pixel, not the exclusive boundary.
     // At e.g. 150%, virtualizing an exclusive right edge then subtracting one
     // physical pixel can round GetCursorPos back OUTSIDE the logical canvas.

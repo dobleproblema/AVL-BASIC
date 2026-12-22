@@ -26,7 +26,9 @@ impl DebugArrayBefore {
                     values[start..(start + ARRAY_DEBUG_PAGE_CELLS).min(values.len())].to_vec(),
                 ),
                 ArrayData::Str(values) => ArrayData::Str(
-                    values[start..(start + ARRAY_DEBUG_PAGE_CELLS).min(values.len())].to_vec(),
+                    values[start..(start + ARRAY_DEBUG_PAGE_CELLS).min(values.len())]
+                        .to_vec()
+                        .into(),
                 ),
             });
         }

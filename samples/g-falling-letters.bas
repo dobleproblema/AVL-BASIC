@@ -62,7 +62,7 @@
 405 MAT Grid=0
 410 FOR I=1 TO MaxN
 415   IF Last(I)=0 THEN CONTINUE
-420   IF ABS(VX(I))+ABS(VY(I))+28*ABS(Spin(I))<0.175 THEN VX(I)=0.7*VX(I) : Spin(I)=0.76*Spin(I)
+420   IF ABS(VX(I))+ABS(VY(I))+28*ABS(Spin(I))<0.175 THEN VX(I)=0.97*VX(I) : Spin(I)=0.97*Spin(I)
 425   VY(I)=MAX(-4,MIN(2,VY(I)))
 430   X(I)=X(I)+VX(I) : Y(I)=Y(I)+VY(I) : VY(I)=VY(I)-0.0225
 435   IF X(I)<-60 OR X(I)>WIDTH+60 OR Y(I)<-60 THEN Last(I)=0 : CONTINUE
@@ -109,6 +109,7 @@
 640 Drag=MAX(-0.68*Push,MIN(0.68*Push,-VT/2.5))
 645 FX=Push*NX-Drag*NY : FY=Push*NY+Drag*NX
 650 VX(I)=VX(I)+WI*FX : VY(I)=VY(I)+WI*FY : Spin(I)=Spin(I)+WI*(RX*FY-RY*FX)/700
+652 IF J=0 AND ABS(VX(I))<0.175 THEN VX(I)=VX(I)-MAX(-Push,MIN(Push,VX(I)))
 655 IF J THEN VX(J)=VX(J)-WJ*FX : VY(J)=VY(J)-WJ*FY : Spin(J)=Spin(J)-WJ*(OX*FY-OY*FX)/700
 660 RETURN
 665 REM A to Z on a 0..8 grid. Each pair is X,Y. .. lifts the pen, ~~ marks a Bezier control point.

@@ -406,17 +406,43 @@ impl<'a> ReceiverMesh<'a> {
     ) -> BasicResult<()> {
         graphics.validate_depth_buffer(depth, width, height)?;
         let extent = std::mem::take(&mut self.extent);
-        if !extent.draw(graphics, depth, bands::SHADOW, |band| {
-            self.paint(band, texture)
-        }) {
-            self.paint(&mut (&mut *graphics, depth), texture);
+        if let Some((base, cutout)) =
+            texture.filter(|_| graphics.filters.active() && !self.triangles.is_empty())
+        {
+            let filtered = graphics
+                .filters
+                .perspective(base, cutout.then_some(Texture::HOLE));
+            self.render(graphics, depth, extent, Some((&filtered, true)));
+        } else {
+            let point = texture.map(|(base, cutout)| (base.texels(), cutout));
+            self.render(
+                graphics,
+                depth,
+                extent,
+                point.as_ref().map(|(image, cutout)| (image, *cutout)),
+            );
         }
         if let Some(endpoint) = self.endpoint {
             graphics.move_depth_primitive_cursor(endpoint);
         }
         Ok(())
     }
-    fn paint(&self, target: &mut impl bands::Target, texture: Option<(&Texture, bool)>) {
+
+    fn render(
+        &self,
+        graphics: &mut Graphics,
+        depth: &mut [f64],
+        extent: bands::Extent,
+        texture: Option<(&(impl Sampler + Sync), bool)>,
+    ) {
+        if !extent.draw(graphics, depth, bands::SHADOW, |band| {
+            self.paint(band, texture)
+        }) {
+            self.paint(&mut (&mut *graphics, depth), texture);
+        }
+    }
+
+    fn paint(&self, target: &mut impl bands::Target, texture: Option<(&impl Sampler, bool)>) {
         let (lo, hi) = target.limits();
         for (triangle, receiver) in &self.triangles {
             if !triangle.overlaps(lo, hi) {
@@ -484,7 +510,7 @@ impl Graphics {
     #[target_feature(enable = "avx")]
     unsafe fn raster_texture_shadow_avx(
         target: &mut impl bands::Target,
-        texture: &Texture,
+        texture: &impl Sampler,
         raster: PerspectiveTextureRaster,
         shadow: Option<&Receiver<'_>>,
     ) {

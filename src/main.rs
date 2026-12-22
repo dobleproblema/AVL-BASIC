@@ -1,6 +1,6 @@
-use avl_basic::{console, Interpreter, RunOutcome};
+use avl_basic::{console, BasicResult, Interpreter, RunOutcome};
 use std::env;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn main() {
     let _ = console::install_ctrl_c_handler();
@@ -16,8 +16,8 @@ fn main() {
         std::process::exit(interpreter.repl());
     }
 
-    let path = PathBuf::from(&args[0]);
-    let code = run_program(&mut interpreter, &path, false);
+    let loaded = interpreter.load_cli_file(Path::new(&args[0]));
+    let code = run_program(&mut interpreter, loaded, false);
     std::process::exit(code);
 }
 
@@ -37,7 +37,10 @@ fn run_embedded() -> Option<i32> {
         interpreter.enable_pack_gui();
     }
     let code = match game.prepare(&mut interpreter) {
-        Ok(path) => run_program(&mut interpreter, &path, gui),
+        Ok(path) => {
+            let loaded = interpreter.load_file(&path);
+            run_program(&mut interpreter, loaded, gui)
+        }
         Err(error) => {
             report_program_error(&format!("PACK: {error}"), gui);
             1
@@ -46,10 +49,9 @@ fn run_embedded() -> Option<i32> {
     Some(code)
 }
 
-fn run_program(interpreter: &mut Interpreter, path: &Path, gui: bool) -> i32 {
+fn run_program(interpreter: &mut Interpreter, loaded: BasicResult<()>, gui: bool) -> i32 {
     interpreter.set_stream_output(true);
-    let code = match interpreter
-        .load_file(path)
+    let code = match loaded
         .and_then(|_| interpreter.run_loaded())
         .and_then(|outcome| {
             if outcome == RunOutcome::End {

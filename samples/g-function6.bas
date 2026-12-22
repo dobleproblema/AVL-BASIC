@@ -1,6 +1,7 @@
 100 MODE 1024
 110 B=25 'Border discarded at each end so the labels fit
 120 SCREEN : CLG
+125 SCREEN ANTIALIAS ON
 130 SCALE -10,0,-1.5,1.5,B
 140 XAXIS 1
 150 YAXIS 1,,,1

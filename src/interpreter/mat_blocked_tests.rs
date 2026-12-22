@@ -193,12 +193,9 @@ fn queued_mat_product_preserves_order_across_partial_strips_and_panels() {
 
     let mut actual = vec![f64::NAN; rows * columns];
     assert!(mat_blocked::try_multiply_queued(
-        &left,
-        &right,
+        mat_product::Matrix::dense(&left, rows, inner),
+        mat_product::Matrix::dense(&right, inner, columns),
         &mut actual,
-        rows,
-        inner,
-        columns,
         8,
     ));
     assert_eq!(actual[0].to_bits(), 0.0_f64.to_bits());

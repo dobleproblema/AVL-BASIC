@@ -51,6 +51,15 @@ shading triangles and mapping textures also take advantage of faster CPU routine
 
 ## Language and graphics
 
+`MAT PLOT Field,Shade,0,0,WIDTH,HEIGHT,-1,1` draws a numeric matrix as a
+color image. Try the [ripple tank](samples/g-mat-plot.bas) to see how two
+waves reinforce or cancel each other, or the [diffraction bench](samples/g-diffraction.bas)
+to compare two palettes for a binary mask and a continuous intensity field.
+
+`IMGWIDTH(T$)` and `IMGHEIGHT(T$)` report the pixel dimensions of an RGB or
+RGBA image. The [textured zoomer](samples/g-zoomer-tquad.bas) uses them to
+find the center of the loaded texture.
+
 Save scores, settings and reports with `OPEN`, `PRINT #`, `WRITE #`, `INPUT #`,
 `LINE INPUT #`, `EOF` and `CLOSE`. Sequential files use UTF-8 and support both
 plain text and recoverable CSV records. Start with the compact examples for
@@ -60,6 +69,20 @@ plain text and recoverable CSV records. Start with the compact examples for
 `IIF(condition,true-expression,false-expression)` selects a numeric or string
 result. It requires all three arguments, evaluates the condition once, and
 evaluates only the chosen branch. See [the IIF example](samples/iif.bas).
+
+[Compare smooth and pixelated curves](samples/g-antialias.bas) or watch
+[two spinning cubes](samples/3d-cube-bilinear.bas) show the same macaw
+with bilinear filtering off and on. Press 0 for a front view, then T to
+switch between the default 64 × 64 texture and a 32 × 32 version.
+Press R to see what happens if you enlarge the texture before filtering.
+
+Watch the distant tiles on the [moving floor](samples/3d-mipmap.bas).
+Both sides use bilinear filtering. Only the right side starts with
+mipmapping enabled. Press Space to pause and F to swap sides.
+
+In [Dungeon](samples/game-dungeon.bas), press 1 to toggle bilinear filtering
+and 2 to toggle mipmapping. `SCREEN ANTIALIAS`, `SCREEN BILINEAR` and
+`SCREEN MIPMAP` each accept `ON` or `OFF`. All start off on every `RUN`.
 
 `TTRIANGLE` and `TQUAD` accept an optional depth-buffer form that combines
 perspective-correct texture mapping with vertex RGB modulation. Share the same
@@ -84,8 +107,12 @@ The [sprite opacity example](samples/g-sprite-alpha.bas) moves a large,
 multicolored anime fairy over an anime image and fades it between 0% and 100%.
 The [sprite layers example](samples/g-sprite-layers.bas) uses `BLOAD ... AS RGBA`
 and `CROP$` to move one fairy sprite with an opaque body and translucent wings.
-Depth-buffer primitives keep their existing behavior. See manual sections 6.3
-and 6.7.
+The [rotating fairy](samples/g-texture-rgba.bas) uses the same PNG with one
+`TQUAD` to rotate and scale it. Press SPACE to pause and A to compare RGB and
+RGBA. `TRECTANGLE`, `TTRIANGLE` and `TQUAD` all support per-pixel alpha in 2D,
+including bilinear filtering and mipmapping. The forms with a depth array
+still require RGB, while `TMESH` keeps its 128 alpha threshold. See manual
+sections 6.3 and 6.7.
 
 `MODE 640` keeps its classic 640×480 canvas. `MODE 640,360` and `MODE 960`
 and `MODE 1280` provide 16:9 canvases at 640×360, 960×540 and 1280×720, alongside 800×600 (`MODE 800`)
@@ -248,7 +275,7 @@ lamp with cool daylight.
 Try [seven short 3D examples](samples/README.md#short-3d-examples) to measure a model,
 pick an object with the mouse, or cast a shadow on the ground.
 
-**[Explore all 23 visual highlights and the complete 170-program catalog →](samples/README.md)**
+**[Explore all 23 visual highlights and the complete 175-program catalog →](samples/README.md)**
 
 ## Download
 
@@ -316,6 +343,11 @@ extracted folder and run either command below.
 ./avl-basic samples/g-old-school.bas
 ```
 
+If you run a program outside the current directory tree, for example
+`./avl-basic ../demo/main.bas`, its directory becomes the virtual root for
+that run. The program can load a nearby image with `BLOAD "image.png", A$`.
+Programs under `samples/` keep the directory you started in as their root.
+
 From BASIC immediate mode:
 
 ```basic
@@ -326,7 +358,7 @@ RUN "samples/g-old-school.bas"
 `HELP topic` gives a compact syntax and parameter reminder. Its complete
 catalog is compiled into the executable: the interpreter never needs the
 source catalog, this README, the manuals, or the sample tree at runtime. The
-170 sample programs and their visual gallery are optional companion material.
+175 sample programs and their visual gallery are optional companion material.
 
 From the package root, enter `CD "samples"` in AVL BASIC. Use `CAT "3d-*.bas"`
 for 3D examples or `CAT "game-*.bas"` for playable games.
@@ -480,7 +512,7 @@ connection.
 
 - [`src/`](src/): interpreter, parser helpers, graphics, console, and window backend
 - [`tests/`](tests/): Rust unit and integration tests
-- [`samples/`](samples/): 170 BASIC programs and their browsable catalog
+- [`samples/`](samples/): 175 BASIC programs and their browsable catalog
 - [`samples/showcase/`](samples/showcase/): runtime captures of the examples
 - [`samples/assets/`](samples/assets/): image and audio assets used by examples
 - [`assets/fonts/`](assets/fonts/): editable embedded bitmap font source

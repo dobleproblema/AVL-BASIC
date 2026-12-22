@@ -5,30 +5,24 @@ impl Texture {
     // Outside the 24-bit RGB range, so all actual colors remain available.
     pub(super) const HOLE: u32 = 1 << 24;
 
-    pub(crate) fn from_mesh_gscr(screen: &str) -> BasicResult<(Self, bool)> {
-        let image = Image::parse(screen)?;
-        if image.width == 0 || image.height == 0 {
-            return Err(BasicError::new(ErrorCode::InvalidValue));
-        }
-        let mut pixels = image.pixels()?;
-        let cutout = image.encoding == Encoding::Rgba;
-        if cutout {
-            for pixel in &mut pixels {
-                *pixel = if *pixel & 255 < 128 {
+    pub(crate) fn mesh_cutout(&self) -> Self {
+        let pixels = self
+            .pixels
+            .iter()
+            .map(|&p| {
+                if p >> 24 < 128 {
                     Self::HOLE
                 } else {
-                    *pixel >> 8
-                };
-            }
+                    p & 0xffffff
+                }
+            })
+            .collect();
+        Self {
+            width: self.width,
+            height: self.height,
+            pixels,
+            mipmaps: Default::default(),
         }
-        Ok((
-            Self {
-                width: image.width,
-                height: image.height,
-                pixels,
-            },
-            cutout,
-        ))
     }
 }
 

@@ -409,7 +409,7 @@ impl Interpreter {
         // may call functions that modify the source or resize the destination.
         let values = match &source.data {
             ArrayData::Number(data) => ArrayData::Number(source_block.gather(data)),
-            ArrayData::Str(data) => ArrayData::Str(source_block.gather(data)),
+            ArrayData::Str(data) => ArrayData::Str(source_block.gather(data).into()),
         };
         let left_selectors = self.copy_selectors(left)?;
         let destination = self.array_ref(&left.name);
@@ -533,7 +533,7 @@ impl Interpreter {
             ArrayValue::checked_data_len(&dims)?;
             let data = match &source.data {
                 ArrayData::Number(values) => ArrayData::Number(block.gather(values)),
-                ArrayData::Str(values) => ArrayData::Str(block.gather(values)),
+                ArrayData::Str(values) => ArrayData::Str(block.gather(values).into()),
             };
             return Ok(ArrayValue {
                 dims,

@@ -2,6 +2,7 @@
 110 MODE 800
 120 B=70 'Border discarded at each end so the labels fit
 130 SCREEN : CLG
+135 SCREEN ANTIALIAS ON
 140 SCALE -128,128,0,1.8E+27,B
 150 PENWIDTH 2 : INK 2
 160 GRAPH FNX(X)

@@ -1,14 +1,15 @@
 10 REM Fraunhofer diffraction through a double slit, circle or equilateral triangle.
 20 REM 1/2/3 choose aperture, Left/Right adjusts it, ESC exits.
 30 MAT BASE 0 : RAD
-40 GridSize=1024 : HalfGrid=GridSize/2 : Last=GridSize-1
+40 GridSize=1024*2 : HalfGrid=GridSize/2 : Last=GridSize-1
 45 Shape=1 : SlitSeparation=0.52 : Radius=0.3 : TriangleSide=0.76
 50 Side=400 : LeftX=48 : RightX=512 : BottomY=64 : Span=16 : Gain=24000
 60 DIM Aperture(Last,Last), Frequency(Last,0), PositionRow(0,Last)
-70 DIM Shade(255), SampleIndex(Side-1)
+70 DIM Shade(255), ApertureColors(1)
 80 ScreenBg=RGB(16,22,32) : PanelBg=RGB(10,16,24) : FrameColor=RGB(57,70,89)
 90 TextColor=RGB(232,239,249) : Muted=RGB(164,183,206) : Gold=RGB(255,193,114)
 95 GridColor=RGB(22,33,47)
+97 ApertureColors(0)=PanelBg : ApertureColors(1)=Gold
 100 FOR K=0 TO 255
 110   Level=K/255
 120   Shade(K)=RGB(INT(10+245*Level^1.5),INT(16+222*Level^3),INT(24+135*Level+20*SIN(PI*Level)))
@@ -41,9 +42,39 @@
 1130 OpenArea=SUM(Aperture) : Exposure=Gain/(OpenArea*OpenArea)
 1140 MAT Pattern=MAP(LOG,1+Exposure*(RealPart@RealPart+ImagPart@ImagPart))
 1150 MatTime=TIME-StartTime
+1155 GOSUB 1200
 1160 GOSUB 3000
 1170 RETURN
-2000 REM Precompute the Fourier bases and the full-field display sampling once.
+1200 REM Count the six MAT products. Below 128, MAT uses the full grid.
+1210 IF GridSize<128 THEN MulCount=6*GridSize^3 : RETURN
+1220 IF Shape=1 THEN OpenRows=4*SlitHalfWidth+2 : OpenCols=2*SlitHalfHeight+1
+1230 IF Shape=2 THEN OpenRows=2*PixelRadius+1 : OpenCols=OpenRows
+1240 IF Shape=3 THEN OpenRows=2*INT(3*Apothem/RootThree)+1 : OpenCols=3*Apothem+1
+1250 REM On even grids, centered slices 1 or 3 cells wide cancel in the sine sum.
+1260 REM These are the two tips of the circle or the last four slices of the triangle.
+1270 SinCols=OpenCols
+1280 IF GridSize MOD 2=0 AND Shape=2 THEN SinCols=OpenCols-2
+1290 IF GridSize MOD 2=0 AND Shape=3 THEN SinCols=OpenCols-4
+1300 REM Two products use the aperture, two use HorizCos and two use HorizSin.
+1310 MulCount=2*GridSize*(OpenRows*OpenCols+FNRowSpan(HorizCos)*OpenCols+FNRowSpan(HorizSin)*SinCols)
+1320 RETURN
+1400 REM MAT trims only outer zero rows. The slits have identical open columns.
+1410 DEF FNRowSpan(Field)
+1420 LOCAL R,Direction,Edge(0,0)
+1430 FNRowSpan=GridSize
+1440 FOR Direction=1 TO -1 STEP -2
+1450   R=0 : IF Direction<0 THEN R=Last
+1460   WHILE Field(R,INT(HalfGrid))=0
+1470     IF Shape<>1 THEN
+1480       MAT Edge=Field(R,)
+1490       IF ABSUM(Edge)>0 THEN EXIT WHILE
+1500     ENDIF
+1510     FNRowSpan=FNRowSpan-1 : IF FNRowSpan=0 THEN EXIT FN
+1520     R=R+Direction
+1530   WEND
+1540 NEXT Direction
+1550 FNEND
+2000 REM Precompute the Fourier bases once.
 2020 REM The phase grid is the outer product of angular frequency and position.
 2030 FOR K=0 TO Last
 2040   PositionRow(0,K)=(K-HalfGrid)/HalfGrid
@@ -55,10 +86,7 @@
 2100 MAT CosBasisT=TRN(CosBasis)
 2110 MAT SinBasisT=TRN(SinBasis)
 2120 REDIM Phase(0,0)
-2130 FOR K=0 TO Side-1
-2140   SampleIndex(K)=HalfGrid+ROUND((K-Side/2)*GridSize/Side)
-2150 NEXT K
-2160 ColorScale=255/LOG(1+Gain)
+2160 Peak=LOG(1+Gain)
 2170 RETURN
 2500 REM Build the aperture on the source grid, with the origin at HalfGrid.
 2510 MAT Aperture=0
@@ -93,7 +121,7 @@
 3010 StartTime=TIME : CLG OFFSCREEN
 3020 BIGFONT TRANSPARENT : INK TextColor : MOVE LeftX,521 : LABEL "Light diffraction bench"
 3030 SMALLFONT TRANSPARENT : INK Muted
-3040 MOVE RightX,521 : LABEL DEC$(6*GridSize^3/1000000000,"0.00")+" billion multiplications per calculation"
+3040 MOVE RightX,521 : LABEL TRIM$(DEC$(MulCount,"###,###,###,###,###"))+" multiplications per update"
 3050 MOVE LeftX,504 : LABEL "Fraunhofer diffraction / logarithmic intensity"
 3060 INK Gold
 3070 IF Shape=1 THEN Shape$="Double slit   separation "+DEC$(SlitSeparation,"0.00")
@@ -102,22 +130,18 @@
 3090 MOVE LeftX,482 : LABEL Shape$
 3100 Grid$=DEC$(GridSize,"0")
 3110 MOVE RightX,482 : LABEL "Far field   "+Grid$+" x "+Grid$
-3120 FRECTANGLE LeftX,BottomY,LeftX+Side-1,BottomY+Side-1,PanelBg
+3115 REM Binary mask on the left, continuous log intensity on the right.
+3120 MAT PLOT Aperture,ApertureColors,LeftX,BottomY,Side,Side
+3125 MAT PLOT Pattern,Shade,RightX,BottomY,Side,Side,0,Peak
+3127 REM Draw the grid only on the background of the aperture.
 3130 FOR Mark=Side/8 TO Side-1 STEP Side/8
-3140   MOVE LeftX+Mark,BottomY : DRAW LeftX+Mark,BottomY+Side-1,GridColor
-3150   MOVE LeftX,BottomY+Mark : DRAW LeftX+Side-1,BottomY+Mark,GridColor
+3135   FOR K=0 TO Side-1
+3140     IF TEST(LeftX+Mark,BottomY+K)=PanelBg THEN PLOT LeftX+Mark,BottomY+K,GridColor
+3150     IF TEST(LeftX+K,BottomY+Mark)=PanelBg THEN PLOT LeftX+K,BottomY+Mark,GridColor
+3155   NEXT K
 3160 NEXT Mark
 3170 RECTANGLE LeftX-1,BottomY-1,LeftX+Side,BottomY+Side,FrameColor
 3180 RECTANGLE RightX-1,BottomY-1,RightX+Side,BottomY+Side,FrameColor
-3190 FOR V=0 TO Side-1
-3200   J=SampleIndex(V) : ScreenY=BottomY+V
-3210   FOR U=0 TO Side-1
-3220     K=SampleIndex(U)
-3230     IF Aperture(K,J)<>0 THEN PLOT LeftX+U,ScreenY,Gold
-3240     PaletteIndex=INT(Pattern(K,J)*ColorScale+0.5)
-3250     PLOT RightX+U,ScreenY,Shade(MIN(255,PaletteIndex))
-3260   NEXT U
-3270 NEXT V
 3280 INK Muted : MOVE LeftX,21 : LABEL "1 / 2 / 3 aperture   Left / Right adjust"
 3290 MOVE RightX,21 : LABEL "ESC exit"
 3300 DrawTime=TIME-StartTime

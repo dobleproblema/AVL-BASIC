@@ -21,7 +21,7 @@ fn assert_same_array(left: &Interpreter, right: &Interpreter, name: &str) {
                 }
             }
         }
-        (ArrayData::Str(left), ArrayData::Str(right)) => assert_eq!(left, right, "{name}"),
+        (ArrayData::Str(left), ArrayData::Str(right)) => assert_eq!(left[..], right[..], "{name}"),
         _ => panic!("different array types: {name}"),
     }
 }
@@ -1431,6 +1431,52 @@ fn hadamard_operand_errors_keep_evaluation_order_and_implicit_destination() {
             matches!(&destination.data, ArrayData::Number(values) if values.iter().all(|v| *v == 0.0))
         );
     }
+}
+
+#[test]
+fn product_rebinds_named_operands_and_preserves_vector_rank_and_errors() {
+    let compiled = CompiledMatAssignment::compile("C=A*B").unwrap();
+    let mut borrowed = Interpreter::new();
+    let mut owned = Interpreter::new();
+    for initialization in [
+        "DIM A(2,1),B(1,3):MAT A=2:MAT B=3",
+        "MAT BASE 1:A(0,0)=77:B(0,0)=22",
+        "REDIM A(7,5):REDIM B(5,9):MAT A=4:MAT B=7",
+        "CLEAR:MAT BASE 1:DIM A(7,5),B(5):MAT A=4:MAT B=2",
+        "CLEAR:MAT BASE 1:DIM A(2,0),B(0,5)",
+        "REDIM A(0,1):REDIM B(1,0)",
+        "CLEAR:DIM A(2,3),B(2,2):MAT C=17",
+        "CLEAR:DIM A(1,1,1),B(1,1):MAT C=23",
+        "CLEAR:DIM A(2,3):MAT A=2:B=5",
+        "CLEAR:A=4:DIM B(2,2):MAT B=5",
+        "CLEAR:A=2:B=3",
+    ] {
+        setup(&mut borrowed, initialization);
+        setup(&mut owned, initialization);
+        // Unary plus forces the regular expression/snapshot path.
+        replay_pair(&mut borrowed, &mut owned, &compiled, "C=(+A)*(+B)");
+        assert_same_array(&borrowed, &owned, "C");
+    }
+}
+
+#[test]
+fn product_reads_aliases_before_assignment_and_snapshots_before_rhs_effects() {
+    let mut interpreter = Interpreter::new();
+    interpreter
+        .program
+        .load_text(
+            "10 MAT BASE 0:DIM A(1,1),B(1,1):MAT A=2:MAT B=3\n\
+         20 DEF SUB TIMES(P,Q)\n30 MAT Q=P*Q\n40 SUBEND\n\
+         50 CALL TIMES(A,B):LET X=B(0,0)\n\
+         60 CALL TIMES(A,A):LET Y=A(0,0)\n\
+         70 MAT C=A*FNMUTATE():LET Z=C(0,0)\n80 END\n\
+         100 DEF FNMUTATE()\n110 MAT A=5\n120 MAT FNMUTATE=A\n130 FNEND",
+        )
+        .unwrap();
+    interpreter.run_loaded().unwrap();
+    assert_eq!(interpreter.numeric_variables.get("X"), Some(&12.0));
+    assert_eq!(interpreter.numeric_variables.get("Y"), Some(&8.0));
+    assert_eq!(interpreter.numeric_variables.get("Z"), Some(&80.0));
 }
 
 #[test]

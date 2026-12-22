@@ -4,6 +4,7 @@ fn atlas() -> Texture {
     let width = 127;
     let height = 83;
     Texture {
+        mipmaps: Default::default(),
         width,
         height,
         pixels: (0..width * height)
@@ -64,6 +65,7 @@ fn unit_texture_translations_preserve_clipping_and_the_last_canvas_row() {
 
     initial.set_origin(7, -3, Some((3, 75, 47, 4))).unwrap();
     compare_with_quad(&initial, &texture, dest, uv, None, 1.0);
+    compare_with_quad(&initial, &texture, dest, uv, Some(6), 1.0);
     // SCALE doubles both axes inside this viewport. The UV span matches
     // the physical rectangle even though it differs from the user coordinates.
     initial.set_scale(Some((0.0, 36.0, 0.0, 21.5, 0))).unwrap();

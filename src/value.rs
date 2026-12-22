@@ -79,7 +79,9 @@ pub fn round_half_away(v: f64, digits: i32) -> f64 {
 }
 
 pub fn logical_round(v: f64) -> i64 {
-    round_half_away(v, 0) as i64
+    // f64 -> i64 truncates toward zero and saturates on overflow.
+    // The original +/-0.5 adjustment is rounded in exactly the same order.
+    (v + 0.5_f64.copysign(v)) as i64
 }
 
 pub fn format_basic_number(n: f64) -> String {

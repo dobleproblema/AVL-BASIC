@@ -1,8 +1,8 @@
 //! Cache-blocked FP64 matrix multiplication.
 //!
 //! Pack the right operand into contiguous column micro-panels, and keep
-//! separate multiply and add instructions. Parallelism only partitions output
-//! rows. Each output starts at +0 and accumulates in ascending inner index.
+//! separate multiply and add instructions. Workers prepare disjoint column panels, then
+//! compute disjoint output rows. Each output starts at +0 and accumulates in ascending inner index.
 
 #[cfg(all(test, target_arch = "x86_64"))]
 pub(super) use x86::try_multiply_queued;
@@ -19,96 +19,214 @@ pub(super) use neon::try_multiply;
 #[path = "mat_blocked_neon_tests.rs"]
 mod neon_tests;
 
+use super::mat_product::Matrix;
+
 #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
 pub(super) fn try_multiply(
-    _a: &[f64],
-    _b: &[f64],
+    _a: Matrix<'_>,
+    _b: Matrix<'_>,
     _out: &mut [f64],
-    _m: usize,
-    _k: usize,
-    _n: usize,
     _threads: usize,
 ) -> bool {
     false
 }
 
 #[cfg(not(target_arch = "x86_64"))]
-pub(super) fn try_multiply_small(
-    _a: &[f64],
-    _b: &[f64],
-    _out: &mut [f64],
-    _m: usize,
-    _k: usize,
-    _n: usize,
-) -> bool {
+pub(super) fn try_multiply_small(_a: Matrix<'_>, _b: Matrix<'_>, _out: &mut [f64]) -> bool {
     false
+}
+
+const DEPTH_PANEL: usize = 128;
+
+/// Validate every stride and extent before entering any of the SIMD kernels.
+fn valid_product(a: Matrix<'_>, b: Matrix<'_>, out: &[f64]) -> bool {
+    let valid = |x: Matrix<'_>| {
+        x.rows != 0
+            && x.cols != 0
+            && x.stride >= x.cols
+            && (x.rows - 1)
+                .checked_mul(x.stride)
+                .and_then(|v| v.checked_add(x.cols))
+                == Some(x.data.len())
+    };
+    valid(a) && valid(b) && a.cols == b.rows && a.rows.checked_mul(b.cols) == Some(out.len())
+}
+
+/// Both AVX and NEON visit the same packed order. Partition only at full
+/// column-panel boundaries so serial and parallel layouts are identical.
+fn pack_right<const PANEL: usize, const TILE: usize>(
+    b: Matrix<'_>,
+    workers: usize,
+) -> Option<Vec<f64>> {
+    let len = b.rows.checked_mul(b.cols)?;
+    let mut values = Vec::<f64>::new();
+    values.try_reserve_exact(len).ok()?;
+    let dst = &mut values.spare_capacity_mut()[..len];
+    let write = |first: usize, dst: &mut [std::mem::MaybeUninit<f64>]| {
+        let end = first + dst.len() / b.rows;
+        let mut offset = 0;
+        for column in (first..end).step_by(PANEL) {
+            let columns = PANEL.min(end - column);
+            for depth in (0..b.rows).step_by(DEPTH_PANEL) {
+                let depth_len = DEPTH_PANEL.min(b.rows - depth);
+                for tile in (0..columns).step_by(TILE) {
+                    let width = TILE.min(columns - tile);
+                    let mut start = depth * b.stride + column + tile;
+                    for _ in 0..depth_len {
+                        dst[offset..offset + width]
+                            .write_copy_of_slice(&b.data[start..start + width]);
+                        offset += width;
+                        start += b.stride;
+                    }
+                }
+            }
+        }
+        assert_eq!(offset, dst.len());
+    };
+
+    // Starting another group of workers pays off only for large right operands.
+    let threads = workers.clamp(1, 8).min(b.cols.div_ceil(PANEL));
+    if len < 524_288 || b.cols < 512 || b.rows < 128 || threads == 1 {
+        write(0, dst);
+    } else {
+        let columns = b.cols.div_ceil(PANEL).div_ceil(threads) * PANEL;
+        let complete = std::thread::scope(|scope| {
+            let mut chunks = dst.chunks_mut(columns * b.rows).enumerate();
+            let (_, first) = chunks.next().unwrap();
+            for (index, chunk) in chunks {
+                if std::thread::Builder::new()
+                    .spawn_scoped(scope, move || write(index * columns, chunk))
+                    .is_err()
+                {
+                    return false;
+                }
+            }
+            write(0, first);
+            true
+        });
+        if !complete {
+            // All started workers have joined. Refill the entire buffer.
+            write(0, dst);
+        }
+    }
+    // SAFETY: Each disjoint slice was written from start to end before the
+    // scope returned. A failed spawn instead initialized the whole slice here.
+    unsafe { values.set_len(len) };
+    Some(values)
+}
+
+#[cfg(test)]
+mod packing_tests {
+    use super::*;
+
+    fn check<const PANEL: usize, const TILE: usize>(b: Matrix<'_>) {
+        let serial = pack_right::<PANEL, TILE>(b, 1).unwrap();
+        let parallel = pack_right::<PANEL, TILE>(b, 8).unwrap();
+        assert_eq!(serial.len(), b.rows * b.cols);
+        assert!(serial
+            .iter()
+            .zip(&parallel)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+        // Derive the address from the logical coordinates independently.
+        for r in 0..b.rows {
+            for c in 0..b.cols {
+                let col = c / PANEL * PANEL;
+                let width = PANEL.min(b.cols - col);
+                let d = r / DEPTH_PANEL * DEPTH_PANEL;
+                let h = DEPTH_PANEL.min(b.rows - d);
+                let t = (c - col) / TILE * TILE;
+                let i =
+                    col * b.rows + d * width + t * h + (r - d) * TILE.min(width - t) + c - col - t;
+                assert_eq!(parallel[i].to_bits(), b.row(r)[c].to_bits(), "cell {r},{c}");
+            }
+        }
+    }
+
+    #[test]
+    fn parallel_packing_respects_strides_and_partial_panels() {
+        let (rows, cols) = (531, 1003);
+        let mut data: Vec<_> = (0..(rows + 1) * (cols + 1)).map(|i| i as f64).collect();
+        data[cols + 2] = -0.;
+        *data.last_mut().unwrap() = f64::from_bits(0x7ff8_0000_0000_0003);
+        let b = Matrix::dense(&data, rows + 1, cols + 1).block(1..rows + 1, 1..cols + 1);
+        check::<128, 8>(b);
+        check::<120, 12>(b);
+    }
+
+    #[test]
+    fn invalid_strides_and_overflows_are_rejected_before_simd() {
+        let data = [0.; 12];
+        let a = Matrix::dense(&data, 3, 4);
+        let b = Matrix::dense(&data, 4, 3);
+        let out = [0.; 9];
+        assert!(valid_product(a, b, &out));
+        assert!(!valid_product(Matrix { stride: 3, ..a }, b, &out));
+        assert!(!valid_product(
+            Matrix {
+                stride: usize::MAX,
+                ..a
+            },
+            b,
+            &out
+        ));
+        assert!(!valid_product(
+            a,
+            Matrix {
+                data: &data[1..],
+                ..b
+            },
+            &out
+        ));
+        assert!(!valid_product(a, b, &out[1..]));
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
 mod x86 {
     const COLUMN_PANEL: usize = 128;
     const LARGE_COLUMN_PANEL: usize = 120;
-    const DEPTH_PANEL: usize = 128;
+    use super::{pack_right, valid_product, Matrix, DEPTH_PANEL};
     const MICRO_COLUMNS: usize = 8;
     const PACK_COLUMNS: usize = 12;
     const MICRO_ROWS: usize = 4;
 
     /// Computes a small product without packing either input or starting workers.
-    pub(crate) fn try_multiply_small(
-        a: &[f64],
-        b: &[f64],
-        out: &mut [f64],
-        m: usize,
-        k: usize,
-        n: usize,
-    ) -> bool {
-        if m < 5
-            || k < 5
-            || n < 5
-            || m.checked_mul(k) != Some(a.len())
-            || k.checked_mul(n) != Some(b.len())
-            || m.checked_mul(n) != Some(out.len())
+    pub(crate) fn try_multiply_small(a: Matrix<'_>, b: Matrix<'_>, out: &mut [f64]) -> bool {
+        if a.rows < 5
+            || a.cols < 5
+            || b.cols < 5
+            || !valid_product(a, b, out)
             || !std::arch::is_x86_feature_detected!("avx")
         {
             return false;
         }
-        // SAFETY: The dimension and slice contracts match the blocked path, and
-        // the CPU and OS support AVX.
-        unsafe { avx::compute_small(a, b, out, m, k, n) };
+        // SAFETY: Both strided inputs, the output and AVX support were checked.
+        unsafe { avx::compute_small(a, b, out) };
         true
     }
 
     /// Returns false before writing any output if the blocked kernel is unavailable.
     pub(crate) fn try_multiply(
-        a: &[f64],
-        b: &[f64],
+        a: Matrix<'_>,
+        b: Matrix<'_>,
         out: &mut [f64],
-        m: usize,
-        k: usize,
-        n: usize,
         threads: usize,
     ) -> bool {
-        if m == 0
-            || k == 0
-            || n < 4
-            || m.checked_mul(k) != Some(a.len())
-            || k.checked_mul(n) != Some(b.len())
-            || m.checked_mul(n) != Some(out.len())
-            || !std::arch::is_x86_feature_detected!("avx")
-        {
+        let (m, k, n) = (a.rows, a.cols, b.cols);
+        if n < 4 || !valid_product(a, b, out) || !std::arch::is_x86_feature_detected!("avx") {
             return false;
         }
         let workers = threads.max(1).min(m.div_ceil(MICRO_ROWS));
         if workers >= 8 && m >= 2048 && k >= 2048 && n >= 2048 {
             // SAFETY: AVX and the input/output lengths were checked above.
-            return unsafe { multiply_queued(a, b, out, k, n, workers) };
+            return unsafe { multiply_queued(a, b, out, workers) };
         }
-        let Some(packed) = PackedRight::try_new::<COLUMN_PANEL, MICRO_COLUMNS>(b, k, n) else {
+        let Some(packed) = PackedRight::try_new::<COLUMN_PANEL, MICRO_COLUMNS>(b, workers) else {
             return false;
         };
         let chunk_rows = m.div_ceil(workers * MICRO_ROWS) * MICRO_ROWS;
         if chunk_rows >= m {
-            compute(a, out, m, k, n, &packed);
+            compute(a.data, out, m, a.stride, n, &packed);
             return true;
         }
 
@@ -117,11 +235,13 @@ mod x86 {
             let (_, first) = chunks.next().expect("nonempty output");
             for (index, chunk) in chunks {
                 let rows = chunk.len() / n;
-                let begin = index * chunk_rows * k;
-                let a_rows = &a[begin..begin + rows * k];
+                let begin = index * chunk_rows;
+                let a_rows = a.block(begin..begin + rows, 0..k);
                 let packed = &packed;
                 if std::thread::Builder::new()
-                    .spawn_scoped(scope, move || compute(a_rows, chunk, rows, k, n, packed))
+                    .spawn_scoped(scope, move || {
+                        compute(a_rows.data, chunk, rows, a_rows.stride, n, packed)
+                    })
                     .is_err()
                 {
                     // The scope joins the workers already started. Recompute all rows
@@ -129,48 +249,39 @@ mod x86 {
                     return false;
                 }
             }
-            compute(&a[..chunk_rows * k], first, chunk_rows, k, n, &packed);
+            compute(a.data, first, chunk_rows, a.stride, n, &packed);
             true
         });
         if !completed {
-            compute(a, out, m, k, n, &packed);
+            compute(a.data, out, m, a.stride, n, &packed);
         }
         true
     }
 
     #[cfg(test)]
     pub(crate) fn try_multiply_queued(
-        a: &[f64],
-        b: &[f64],
+        a: Matrix<'_>,
+        b: Matrix<'_>,
         out: &mut [f64],
-        m: usize,
-        k: usize,
-        n: usize,
         workers: usize,
     ) -> bool {
-        if !std::arch::is_x86_feature_detected!("avx")
-            || m.checked_mul(k) != Some(a.len())
-            || k.checked_mul(n) != Some(b.len())
-            || m.checked_mul(n) != Some(out.len())
-            || n == 0
-            || k == 0
-        {
+        if !std::arch::is_x86_feature_detected!("avx") || !valid_product(a, b, out) {
             return false;
         }
         // SAFETY: AVX and all dimensions were just validated.
-        unsafe { multiply_queued(a, b, out, k, n, workers) }
+        unsafe { multiply_queued(a, b, out, workers) }
     }
 
     // Requires AVX and complete input and output slices for the supplied strides.
     unsafe fn multiply_queued(
-        a: &[f64],
-        b: &[f64],
+        a: Matrix<'_>,
+        b: Matrix<'_>,
         out: &mut [f64],
-        k: usize,
-        n: usize,
         workers: usize,
     ) -> bool {
-        let Some(packed) = PackedRight::try_new::<LARGE_COLUMN_PANEL, PACK_COLUMNS>(b, k, n) else {
+        let n = b.cols;
+        let Some(packed) = PackedRight::try_new::<LARGE_COLUMN_PANEL, PACK_COLUMNS>(b, workers)
+        else {
             return false;
         };
 
@@ -186,11 +297,10 @@ mod x86 {
                     return;
                 };
                 let rows = chunk.len() / n;
-                let begin = index * ROWS_PER_JOB * k;
+                let begin = index * ROWS_PER_JOB;
+                let left = a.block(begin..begin + rows, 0..a.cols);
                 // SAFETY: AVX and all dimensions were validated by the caller.
-                unsafe {
-                    avx::compute_large(&a[begin..begin + rows * k], chunk, rows, k, n, &packed)
-                };
+                unsafe { avx::compute_large(left.data, chunk, rows, left.stride, n, &packed) };
             };
             for _ in 1..workers {
                 if std::thread::Builder::new()
@@ -227,16 +337,14 @@ mod x86 {
 
     impl PackedRight {
         fn try_new<const PANEL_WIDTH: usize, const TILE_WIDTH: usize>(
-            b: &[f64],
-            k: usize,
-            n: usize,
+            b: Matrix<'_>,
+            workers: usize,
         ) -> Option<Self> {
+            let (k, n) = (b.rows, b.cols);
             let panel_count = n
                 .div_ceil(PANEL_WIDTH)
                 .checked_mul(k.div_ceil(DEPTH_PANEL))?;
-            let mut values = Vec::new();
             let mut panels = Vec::new();
-            values.try_reserve_exact(b.len()).ok()?;
             panels.try_reserve_exact(panel_count).ok()?;
             for column in (0..n).step_by(PANEL_WIDTH) {
                 let columns = PANEL_WIDTH.min(n - column);
@@ -247,18 +355,11 @@ mod x86 {
                         columns,
                         depth,
                         depth_len,
-                        packed_start: values.len(),
+                        packed_start: column * k + depth * columns,
                     });
-                    for tile_column in (0..columns).step_by(TILE_WIDTH) {
-                        let tile_width = TILE_WIDTH.min(columns - tile_column);
-                        let begin = depth * n + column + tile_column;
-                        for row in 0..depth_len {
-                            let start = begin + row * n;
-                            values.extend_from_slice(&b[start..start + tile_width]);
-                        }
-                    }
                 }
             }
+            let values = pack_right::<PANEL_WIDTH, TILE_WIDTH>(b, workers)?;
             Some(Self { values, panels })
         }
     }
@@ -291,25 +392,17 @@ mod x86 {
         };
 
         #[target_feature(enable = "avx")]
-        pub(super) fn compute_small(
-            a: &[f64],
-            b: &[f64],
-            out: &mut [f64],
-            m: usize,
-            k: usize,
-            n: usize,
-        ) {
-            let full_rows = m / MICRO_ROWS * MICRO_ROWS;
+        pub(super) fn compute_small(a: super::Matrix<'_>, b: super::Matrix<'_>, out: &mut [f64]) {
+            let full_rows = a.rows / MICRO_ROWS * MICRO_ROWS;
             for row in (0..full_rows).step_by(MICRO_ROWS) {
-                small_rows::<4>(&a[row * k..], b, &mut out[row * n..], k, n);
+                small_rows::<4>(a, b, &mut out[row * b.cols..], row);
             }
-            if full_rows != m {
-                let left = &a[full_rows * k..];
-                let output = &mut out[full_rows * n..];
-                match m - full_rows {
-                    1 => small_rows::<1>(left, b, output, k, n),
-                    2 => small_rows::<2>(left, b, output, k, n),
-                    3 => small_rows::<3>(left, b, output, k, n),
+            if full_rows != a.rows {
+                let output = &mut out[full_rows * b.cols..];
+                match a.rows - full_rows {
+                    1 => small_rows::<1>(a, b, output, full_rows),
+                    2 => small_rows::<2>(a, b, output, full_rows),
+                    3 => small_rows::<3>(a, b, output, full_rows),
                     _ => unreachable!("the last tile has at most three rows"),
                 }
             }
@@ -318,32 +411,37 @@ mod x86 {
         #[inline]
         #[target_feature(enable = "avx")]
         fn small_rows<const ROWS: usize>(
-            a: &[f64],
-            b: &[f64],
+            a: super::Matrix<'_>,
+            b: super::Matrix<'_>,
             out: &mut [f64],
-            k: usize,
-            n: usize,
+            first: usize,
         ) {
+            let n = b.cols;
+            let left = &a.data[first * a.stride..];
             let full_cols = n / MICRO_COLUMNS * MICRO_COLUMNS;
             // SAFETY: All tiles cover complete four-element AVX vectors, and
             // the caller supplies ROWS complete rows of the input and output.
             unsafe {
                 for column in (0..full_cols).step_by(MICRO_COLUMNS) {
                     small_tile::<ROWS, 2>(
-                        a.as_ptr(),
-                        b.as_ptr().add(column),
+                        left.as_ptr(),
+                        b.data.as_ptr().add(column),
                         out.as_mut_ptr().add(column),
-                        k,
+                        a.cols,
                         n,
+                        a.stride,
+                        b.stride,
                     );
                 }
                 if n - full_cols >= 4 {
                     small_tile::<ROWS, 1>(
-                        a.as_ptr(),
-                        b.as_ptr().add(full_cols),
+                        left.as_ptr(),
+                        b.data.as_ptr().add(full_cols),
                         out.as_mut_ptr().add(full_cols),
-                        k,
+                        a.cols,
                         n,
+                        a.stride,
+                        b.stride,
                     );
                 }
             }
@@ -351,11 +449,12 @@ mod x86 {
             if tail_start == n {
                 return;
             }
-            for (a_row, out_row) in a.chunks_exact(k).zip(out.chunks_exact_mut(n)).take(ROWS) {
+            for (r, out_row) in out.chunks_exact_mut(n).take(ROWS).enumerate() {
+                let a_row = a.row(first + r);
                 for (column, value) in out_row.iter_mut().enumerate().skip(tail_start) {
                     let mut sum = 0.0;
-                    for (&coefficient, right_row) in a_row.iter().zip(b.chunks_exact(n)) {
-                        sum += coefficient * right_row[column];
+                    for (depth, &coefficient) in a_row.iter().enumerate() {
+                        sum += coefficient * b.row(depth)[column];
                     }
                     *value = sum;
                 }
@@ -370,16 +469,18 @@ mod x86 {
             dst: *mut f64,
             k: usize,
             n: usize,
+            a_stride: usize,
+            b_stride: usize,
         ) {
             let mut sums = [[_mm256_setzero_pd(); VECTORS]; ROWS];
             // SAFETY: The caller provides ROWS complete rows of A/C and
-            // VECTORS complete four-element columns of B/C, with A's row
-            // stride k and B/C's row stride n.
+            // VECTORS complete four-element columns of B/C. Only the output
+            // is always contiguous. Both input strides have been validated.
             unsafe {
                 for depth in 0..k {
-                    let right_row = right.add(depth * n);
+                    let right_row = right.add(depth * b_stride);
                     let values = std::array::from_fn(|col| _mm256_loadu_pd(right_row.add(col * 4)));
-                    update(&mut sums, left, k, depth, values);
+                    update(&mut sums, left, a_stride, depth, values);
                 }
                 for (row, sums) in sums.iter().enumerate() {
                     for (col, sum) in sums.iter().enumerate() {

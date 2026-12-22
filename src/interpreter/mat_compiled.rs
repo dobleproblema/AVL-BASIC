@@ -255,6 +255,18 @@ impl CompiledMatExpr {
                 }
             }
             Self::Binary { left, right, op } => {
+                // Only plain array names can both be borrowed. All other
+                // expressions retain the left snapshot across RHS effects.
+                if let ('*', Self::Name { name: a, .. }, Self::Name { name: b, .. }) =
+                    (*op, left.as_ref(), right.as_ref())
+                {
+                    if let (Some(a), Some(b)) = (interpreter.array_ref(a), interpreter.array_ref(b))
+                    {
+                        if !a.is_string() && !b.is_string() {
+                            return interpreter.mat_matrix_multiply(a, b);
+                        }
+                    }
+                }
                 let mut left = left.eval(interpreter)?;
                 // Preserve scalar conversion errors before RHS effects without
                 // interpreting a matrix operand as a scalar.

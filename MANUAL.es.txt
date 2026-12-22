@@ -321,10 +321,11 @@ Notas rápidas
 
 Comandos
 + MAT nombre = expresión           Asignación y expresiones con matrices y vectores
-+ MAT BASE 0|1                     Índice de partida para `MAT PRINT/INPUT/READ` y operaciones estructurales (por defecto 0)
++ MAT BASE 0|1                     Índice de partida para `MAT PRINT/INPUT/READ/PLOT` y operaciones estructurales (por defecto 0)
 + MAT PRINT lista                 Imprime filas/columnas de arrays con USING, COLOR y bloques en paralelo
 + MAT INPUT lista                  Solicita los elementos de los arrays en la consola
 + MAT READ lista                   Consume `DATA` y rellena los arrays
++ MAT PLOT A,Pal,x,y,ancho,alto[,minimo,maximo]  Dibuja una matriz numérica con una paleta (véase 6.2).
 
 Funciones
 + DET(expr)                        Determinante de una matriz numérica (respeta `MAT BASE`)
@@ -684,9 +685,9 @@ registros de acceso aleatorio.
 + CLOSE                                    Cierra todos los ficheros de datos
 
 Canales y rutas
-- La raíz virtual es el directorio de trabajo del proceso al arrancar el
-  intérprete; puede ser distinto del directorio que contiene el ejecutable
-  o el script.
+- Por defecto, la raíz virtual es el directorio de trabajo al iniciar el
+  intérprete. Si ejecutas desde la línea de comandos un programa externo a
+  ese árbol, su directorio pasa a ser la raíz para esa ejecución (ver 9.3).
 - El canal es una expresión cuyo valor debe ser un entero exacto entre 1 y 255.
   Un canal fraccionario, no finito o fuera de rango produce el error 26. Se usa
   `#` en las instrucciones, pero no en `EOF(1)`.
@@ -810,6 +811,9 @@ Cada uno crea o reemplaza su propio fichero de demostración junto al programa.
 + SCREEN FULL ON             Muestra la ventana gráfica a pantalla completa con escalado proporcional
 + SCREEN FULL OFF            Vuelve al tamaño normal fijo de la ventana
 + SCREEN SYNC ON|OFF         Activa/desactiva la sincronización de las llamadas explícitas a FRAME
++ SCREEN ANTIALIAS ON|OFF    Suaviza líneas y contornos
++ SCREEN BILINEAR ON|OFF     Interpola cuatro texels vecinos
++ SCREEN MIPMAP ON|OFF       Elige una resolución de textura para reducir el parpadeo
 + SCREEN gscr$               Restaura una imagen opaca en el búfer gráfico; FRAME la muestra en programas
 + CLG                        Borra el viewport activo con el PAPER actual
 + CLG OFFSCREEN              Borra el viewport activo en el buffer gráfico; se muestra en el próximo FRAME
@@ -956,10 +960,37 @@ Ejemplo (SCALE con borde y ejes en unidades de usuario)
 
 El ejemplo `samples/g-origin-scale.bas` dibuja cuatro ejemplos gráficos, cada uno con su propia escala, en cuatro viewports `ORIGIN` sin borrar los anteriores.
 
+Suavizado de líneas y filtrado de texturas
+
+Los tres ajustes son independientes. Al arrancar, al iniciar cada `RUN` y tras `SCREEN CLOSE` están en `OFF`. `MODE`, `SCREEN`, `SCREEN gscr$` y `CLG` los conservan. Puedes cambiarlos entre dos dibujos del mismo fotograma. Solo afectan a lo que dibujes a continuación.
+
+Este ejemplo compara el dibujo clásico a la izquierda con los tres ajustes activos a la derecha. Fíjate en las casillas ampliadas arriba, el damero reducido en la franja central y la línea oblicua abajo. Al reducirse cuatro veces en cada eje, el damero filtrado toma el color medio de las casillas.
+
+```basic
+10 MODE 640 : SCREEN : PAPER 0 : CLG OFFSCREEN
+20 FOR Y=0 TO 7 : FOR X=0 TO 7
+30   PLOT X,Y,IIF((X+Y) MOD 2,7,9)
+40 NEXT X : NEXT Y
+50 T$=SPRITE$(0,0,7,7) : CLG OFFSCREEN
+60 FOR X=24 TO 336 STEP 312
+70   IF X=336 THEN SCREEN ANTIALIAS ON : SCREEN BILINEAR ON : SCREEN MIPMAP ON
+80   TRECTANGLE T$,X,192,X+280,432
+90   TRECTANGLE T$,X,72,X+280,160,0,0,1120,352
+100  DRAW X,20,X+280,58,1
+110 NEXT X
+120 FRAME
+```
+
+- En `samples/g-antialias.bas`, pulsa Espacio para intercambiar los lados y comparar los bordes de los arcos.
+- En `samples/3d-cube-bilinear.bas`, pulsa 0 para ver los cubos de frente y luego T para comparar la curva del pico del guacamayo a 64 × 64 y a 32 × 32.
+- En `samples/3d-mipmap.bas`, observa las baldosas del fondo mientras se mueve el suelo. Al principio, `MIPMAP` está desactivado a la izquierda y activado a la derecha.
+- En `samples/game-dungeon.bas`, la tecla 1 activa o desactiva el filtrado bilineal y la tecla 2 hace lo mismo con `MIPMAP`.
+
 6.2 Trazado básico
 
 + MOVE x,y | MOVER dx,dy          Cursor gráfico. 
 + PLOT x,y[,c] / PLOTR dx,dy[,c]  Punto. 
++ MAT PLOT A,Pal,x,y,ancho,alto[,minimo,maximo]  Representa A con los colores de Pal.
 + DRAW x1,y1[,x2,y2[,c]]          Línea; omitiendo x2,y2 conecta cursor→(x1,y1). 
 + DRAWR dx,dy[,c]                 Línea relativa. 
 + GRAPH expr|expr$                Traza una función (`expr` literal o cadena con la expresión) usando `X`.
@@ -973,6 +1004,7 @@ El ejemplo `samples/g-origin-scale.bas` dibuja cuatro ejemplos gráficos, cada u
 Notas rápidas (trazado)
 - Si se pasa el color `c` en `PLOT/DRAW`, tiene prioridad sobre el `INK` actual.
 - `MASK` sin argumentos equivale a `MASK 255` (línea continua, sin enmascarado).
+- `SCREEN ANTIALIAS ON` mezcla el color del trazo con el fondo según la parte de cada píxel que cubre. Se aplica a `DRAW`, `DRAWR`, los segmentos de `GRAPH` y los contornos de `RECTANGLE`, `TRIANGLE`, `CIRCLE` y `CIRCLER`. Conserva el grosor de `PENWIDTH` y avanza `MASK` una vez por paso. `PLOT`, el texto y las figuras rellenas conservan su dibujo habitual. `TEST` devuelve el color ya mezclado.
 - `GRAPH` dibuja con el `INK` y `PENWIDTH` y `MASK` actuales.
 - `GRAPH` requiere `SCALE` activo (si la escala es física, da error).
 - `expr` debe ser una expresión numérica evaluable (ej.: `SIN(X)`, `FNX(X)`). `FNX` sin paréntesis no es válido.
@@ -980,6 +1012,7 @@ Notas rápidas (trazado)
 - La variable independiente es siempre `X`; si `expr` no depende de `X`, error. `GRAPH` restaura después el valor anterior de `X`, o la elimina si no existía.
 - `paso` debe ser numérico; si se pasa cadena/array, se produce `TYPE_MISMATCH`.
 - Si se omite `paso`, `GRAPH` usa un valor por defecto de ~1 píxel horizontal en el rango activo de trazado.
+- Con `SCREEN ANTIALIAS ON`, `GRAPH` conserva las fracciones de píxel al unir las muestras. Así suaviza también las pendientes casi horizontales sin cambiar el paso ni el número de evaluaciones. Puedes verlo en la parte inferior de la curva de `samples/g-function7.bas`.
 - Si `expr` devuelve un valor no numérico, `GRAPH` produce `TYPE_MISMATCH`.
 - Prioridad del rango de `GRAPH`: `GRAPHRANGE` > rangos explícitos de `XAXIS/YAXIS` > `SCALE`.
 - En `XAXIS/YAXIS`, solo cuentan para `GRAPH` los límites pasados explícitamente (`xmin,xmax` / `ymin,ymax`); ejes sin esos parámetros no cambian el rango.
@@ -988,6 +1021,32 @@ Notas rápidas (trazado)
 - Si la función no está definida en algún punto (p.ej. asintotas), `GRAPH` omite esos puntos sin detener el programa.
 - `GRAPH` evita unir con una recta los dos lados opuestos de una discontinuidad (ej.: `TAN`), para no dibujar falsas asíntotas.
 - `GRAPH` recorta automáticamente al rectángulo activo: no dibuja fuera del rango de ejes/escala.
+
+Dibujar una matriz con MAT PLOT
+
+Usa una matriz numérica `A` y un vector numérico `Pal` con colores de la paleta BASIC o valores de `RGB(...)`. Pasa ambos nombres sin índices. `MAT BASE` determina el primer índice activo de cada eje y del vector. Con base 1 se omiten la fila 0, la columna 0 y `Pal(0)`.
+
+- `A(x,y)` sigue los ejes gráficos. El primer índice crece hacia la derecha y el segundo hacia arriba. El primer elemento activo queda abajo a la izquierda.
+- Sin límites, cada valor selecciona el índice de `Pal` más cercano. A mitad de camino se elige el índice superior. Los valores fuera del intervalo toman el primer o el último color.
+- Con `minimo,maximo`, el mínimo corresponde al primer color activo y el máximo al último. Los valores intermedios se reparten linealmente antes del redondeo. Ambos límites deben ser finitos y el máximo debe superar al mínimo.
+- `x,y` sitúan la esquina inferior izquierda. El ancho y el alto son tamaños positivos en unidades gráficas. Sin escala, `0,0,WIDTH,HEIGHT` cubre el lienzo completo con el origen por defecto. Se respetan `ORIGIN`, `SCALE` y el recorte de la ventana.
+- Al ampliar se toma la celda que contiene el centro del píxel. Al reducir se elige el punto de la matriz más próximo a partir del origen. Así se conserva el pico central al reducir una matriz de 1024 × 1024 a 400 × 400.
+- El trazado deja intactos el cursor y la tinta. Ignora `MASK` y `PENWIDTH`. Usa `FRAME` para mostrar el resultado durante un programa.
+
+En este ejemplo, `MAT READ` lee los dos valores de cada columna de la imagen antes de pasar a la siguiente. Verás azul, blanco y rojo en la fila inferior y los mismos colores en orden inverso en la superior. El rótulo indica `600 x 300`, el tamaño de la captura.
+
+```basic
+10 MODE 640,360 : SCREEN : MAT BASE 0 : PAPER 0 : CLG OFFSCREEN
+20 DIM A(2,1),P(2) : MAT READ A
+30 P(0)=4 : P(1)=1 : P(2)=2
+40 MAT PLOT A,P,20,20,600,300,-1,1
+50 S$=SPRITE$(20,20,619,319)
+60 MOVE 20,340 : LABEL TRIM$(STR$(IMGWIDTH(S$)))+" x "+TRIM$(STR$(IMGHEIGHT(S$))),1
+70 FRAME : PAUSE 2000 : SCREEN CLOSE : END
+80 DATA -1,1,0,0,1,-1
+```
+
+Prueba `samples/g-mat-plot.bas` para cambiar de paleta y contraste con P y C mientras se propagan dos ondas. En `samples/g-diffraction.bas`, el panel izquierdo usa índices y el derecho convierte intensidades en colores con límites explícitos.
 
 6.3 Figuras
 
@@ -1053,27 +1112,45 @@ Notas rápidas (trazado)
 + FILL x,y[,c]                     Rellena desde la posición indicada
 
 Notas rápidas (figuras)
-- Los ángulos de `CIRCLE/FCIRCLE` respetan `DEG` o `RAD` (ver 8).
+- Los ángulos de `CIRCLE`, `CIRCLER`, `FCIRCLE` y `FCIRCLER` respetan `DEG` o `RAD` (ver 8).
 - Referencia angular en pantalla: `0°` derecha, `90°` abajo, `180°` izquierda, `270°` arriba (aumenta en sentido horario).
-- `asp` controla la relación de aspecto del círculo (Y/X).
-- El radio `r` está en unidades de usuario (si hay `SCALE`, se adapta automáticamente).
+- En unidades de usuario, el radio horizontal es `r*asp` y el vertical es `r`. Por defecto, `asp` vale 1. `SCALE` transforma cada radio según la escala de su eje.
+- Con `SCREEN ANTIALIAS OFF` y trazo continuo (`MASK 255`), `CIRCLE` y `CIRCLER` dibujan las circunferencias completas por simetría cuando los dos radios son iguales en pantalla. El contorno queda cerrado para `FILL`.
+- Con `SCREEN ANTIALIAS ON`, `CIRCLE` y `CIRCLER` conservan las fracciones de píxel del centro y de los radios al trazar circunferencias, elipses y arcos. El patrón de `MASK` avanza de forma continua desde el comienzo del trazo, incluso en los tramos recortados. Cada píxel se mezcla una sola vez con el fondo. `FCIRCLE` y `FCIRCLER` dibujan igual en ambos casos.
 - `RECTANGLE/TRIANGLE` respetan `MASK` y `PENWIDTH` como `DRAW`.
-- `TRECTANGLE/TTRIANGLE/TQUAD` usan una cadena gráfica RGB, normalmente cargada con `BLOAD "img.png",T$` o capturada con `SPRITE$`.
-- Todas las formas admiten un color transparente final opcional `t`, resuelto igual que en `SPRITE`: índice de paleta, RGB empaquetado, nombre de color o cadena RGB. Omite `t` para una textura opaca; `t=0` hace transparente el negro. Por ejemplo, `TRECTANGLE T$,20,20,180,140,6` usa el magenta como color transparente, mientras que `TRECTANGLE T$,20,20,180,140,0,0,64,64,6` también indica las coordenadas UV.
-- La transparencia compara el RGB original del texel muestreado antes de aplicar la modulación RGB de los vértices. Los texels que coinciden dejan intactos tanto el color de destino como `D`, de modo que la geometría lejana se ve por los huecos incluso si se dibuja después. Estas órdenes texturadas no registran identidades de colisión de sprites.
+- En 2D, `TRECTANGLE`, `TTRIANGLE` y `TQUAD` admiten imágenes RGB obtenidas con `BLOAD` o `SPRITE$` e imágenes RGBA cargadas con `BLOAD "img.png",T$ AS RGBA`. Un alfa de 0 deja ver el fondo, uno de 255 lo cubre y los valores intermedios mezclan ambos colores. Las formas de `TTRIANGLE` y `TQUAD` con matriz de profundidad `D` requieren RGB. `TMESH` utiliza una máscara binaria para RGBA (véase más adelante).
+- Al repetir una textura en una variable o en una celda como `Pic$(I)`, el intérprete puede reutilizar los píxeles ya decodificados. Cambiar esa celda invalida su copia en caché. `samples/g-falling-letters.bas` guarda una imagen por letra.
+- El color transparente opcional `t` admite los mismos valores que en `SPRITE`, incluidos un índice de paleta, un RGB empaquetado, un nombre de color o una cadena RGB. Omite `t` para usar la imagen tal como se guardó. Con `t=0` el negro se vuelve transparente. Por ejemplo, `TRECTANGLE T$,20,20,180,140,6` hace transparente el magenta. `TRECTANGLE T$,20,20,180,140,0,0,64,64,6` también indica las coordenadas UV.
+- El color transparente se compara con el RGB original antes de la iluminación. En texturas RGB, una coincidencia deja intactos el destino y la profundidad, lo que permite ver la geometría situada detrás. En texturas RGBA 2D, una coincidencia pone a cero el alfa del píxel de origen antes del filtrado. Las órdenes de texturas no registran colisiones de sprites.
 - En `TRECTANGLE`, `(u0,v0)` se asigna a `(x0,y0)` y `(u1,v1)` a `(x1,y1)`; las otras dos esquinas usan `(u1,v0)` y `(u0,v1)`.
 - En las formas originales de `TTRIANGLE/TQUAD` sin array de profundidad, cada vértice combina una posición de pantalla `(x,y)` con una posición de textura `(u,v)`. El motor interpola linealmente las `u,v` dentro de cada triángulo, así que el escalado, giro, espejo o inclinación se deducen de esas correspondencias.
 - `SCALE` afecta solo a las coordenadas de pantalla `x,y`. Las coordenadas `u,v` siguen estando en texels de la textura y no se escalan con el sistema de usuario.
 - Las coordenadas de textura hacen wrap automático. `u=0,v=0` es el texel inferior-izquierdo; `u=ancho,v=alto` cubre un tile completo.
 - Si `TRECTANGLE` omite coordenadas UV, mapea un tile completo de la textura sobre el rectángulo.
-- Todas las formas texturadas usan muestreo por texel más cercano (`floor(u),floor(v)`), sin filtrado bilineal. Las formas originales de `TTRIANGLE/TQUAD` conservan el mapeado afín para efectos 2D rápidos y aproximaciones por malla. Las formas con `D` añaden profundidad y corrección de perspectiva (más abajo).
+- Por defecto se elige el texel más cercano de la imagen original (`floor(u),floor(v)`). Las formas originales de `TTRIANGLE/TQUAD` conservan el mapeado afín para efectos 2D rápidos y aproximaciones por malla. Las formas con `D` añaden profundidad y corrección de perspectiva (más abajo).
+- `SCREEN BILINEAR ON` interpola los cuatro texels vecinos de `TRECTANGLE`, `TTRIANGLE`, `TQUAD` y `TMESH`, incluso al cruzar el borde de una textura repetida. El centro del primer texel está en `(0.5,0.5)`. Es especialmente útil al ampliar y al girar.
+- `SCREEN MIPMAP ON` permite usar copias prefiltradas cada vez más pequeñas de esas texturas. Elige un solo nivel según la reducción, por triángulo en el mapeado afín y según la perspectiva en las formas con profundidad. Con `SCREEN BILINEAR OFF` toma el texel más cercano de ese nivel. Con `ON` interpola dentro del mismo nivel.
+- La primera preparación de los niveles tiene un coste. En una imagen cuadrada de lado potencia de dos ocupan aproximadamente un tercio adicional de los píxeles decodificados. Para reutilizarlos, guarda la textura en una variable o en una celda como `Pic$(I)`. Sustituir la imagen o cambiar el color transparente puede obligar a recalcularlos.
+- Los filtros tratan la textura completa como una sola imagen. Si contiene varios dibujos contiguos, el color de uno puede aparecer en el borde de otro. Para aislarlos, usa texturas separadas o desactiva ambos filtros al dibujar esa imagen.
+- En las texturas RGB con color transparente y en la máscara de `TMESH`, el texel original determina los huecos. En RGBA 2D, ambos filtros promedian la opacidad y ponderan cada color por su alfa. Los píxeles totalmente transparentes no aportan color, lo que evita halos al cambiar de fondo. La iluminación o el `ALPHA` 2D se aplican después del filtrado. Los filtros no modifican `SPRITE`, `MAT PLOT` ni el escalado de la ventana.
+
+Ejecuta este ejemplo desde `samples`. Las cuatro esquinas de `TQUAD` giran y reducen el hada. En `samples/g-texture-rgba.bas`, pulsa espacio para pausar, A para comparar RGB y RGBA, B para alternar el filtrado bilineal y M para alternar el mipmapping.
+
+```basic
+10 MODE 640 : SCREEN : PAPER RGB(18,30,72) : CLG OFFSCREEN
+20 BLOAD "assets/fairy-layers-rgba.png",F$ AS RGBA
+30 W=IMGWIDTH(F$) : H=IMGHEIGHT(F$)
+40 SCREEN BILINEAR ON : SCREEN MIPMAP ON
+50 TQUAD F$,160,190,0,0,370,80,W,0,480,290,W,H,270,400,0,H
+60 FRAME : PAUSE 5 : SCREEN CLOSE : END
+```
 
 Opacidad 2D con ALPHA
 
 `FRECTANGLE`, la forma 2D de `FTRIANGLE`, `FCIRCLE`, `FCIRCLER`, `TRECTANGLE` y las formas afines de `TTRIANGLE/TQUAD` admiten una cláusula final opcional `ALPHA a`. `SPRITE` y `SPRITE MOVE` utilizan la misma cláusula (6.7). Se aplica solo a esa llamada de dibujo; no cambia un ajuste gráfico global. `ALPHA` es una palabra reservada, como `TO` y `STEP`; utiliza otro nombre de variable, por ejemplo `OPACITY`.
 
-- `a` es una expresión numérica evaluada una vez y debe ser finita, entre 0 y 1 inclusive. Omitir la cláusula equivale a 1 (opaco); 0 deja intactos los colores de destino. Una opacidad incorrecta produce un error antes de dibujar.
-- Cada canal RGB se redondea a partir de `a*origen+(1-a)*destino`. El color transparente de una textura crea huecos. En los sprites RGBA, el `a` efectivo es el alfa del píxel dividido entre 255 y multiplicado por la opacidad de la orden (véase 6.7).
+- `a` es una expresión numérica que se evalúa una vez. Su valor debe ser finito y estar entre 0 y 1 inclusive. El valor predeterminado es 1, que conserva la opacidad original. El valor 0 deja intactos los colores de destino. Una opacidad incorrecta produce un error antes de dibujar.
+- Cada canal RGB se redondea a partir de `a*origen+(1-a)*destino`. En texturas RGBA 2D y sprites RGBA (6.7), la opacidad efectiva es `(alfa del píxel / 255) * a`. Por ejemplo, `ALPHA .5` dibuja un cuerpo opaco al 50 % y unas alas de un 70 % de opacidad al 35 %.
 - Dibuja primero el fondo y después los objetos y paneles en el orden de superposición 2D deseado. Reconstruye o restaura la escena en cada fotograma al desvanecer o mover un objeto translúcido: mezclar repetidamente sobre el fotograma anterior acumula color.
 - Las primitivas rellenas mezclan cada píxel cubierto una sola vez, incluida la diagonal compartida de un `TQUAD` afín. Conservan sus reglas de recorte, coordenadas y cursor gráfico. La opacidad no cambia `INK`.
 - La cláusula se limita a las órdenes 2D enumeradas. Las formas de `FTRIANGLE` y `TTRIANGLE/TQUAD` con buffer de profundidad, `GTRIANGLE` y `GLINE` no admiten `ALPHA`, ni siquiera `ALPHA 1`. Tampoco la admiten contornos, `PLOT`, `DRAW`, `FILL`, texto ni `CLG`.
@@ -1119,11 +1196,12 @@ FTRIANGLE con color uniforme y profundidad
 
 GLINE con color Gouraud y profundidad
 
-`GLINE` dibuja una línea opaca de un píxel físico de ancho. Interpola la profundidad inversa `q` a lo largo del segmento y el RGB con corrección de perspectiva. La línea, los triángulos y las mallas pueden ocultarse entre sí cuando comparten el array de profundidad `D`.
+Por defecto, `GLINE` dibuja una línea opaca de un píxel físico de ancho. Interpola la profundidad inversa `q` a lo largo del segmento y el RGB con corrección de perspectiva. La línea, los triángulos y las mallas pueden ocultarse entre sí cuando comparten el array de profundidad `D`.
 
 - Para extremos ya proyectados usa `x,y,q,r,g,b`. Se aplican las reglas de profundidad de `GTRIANGLE`. Si algún extremo tiene `q<=0`, se omite el segmento. El cursor se desplaza al segundo extremo incluso en ese caso.
 - Con `SCENE` usa `x,y,z,r,g,b` en coordenadas del modelo. `MESHPOSE` y `MESHCAMERA` permiten transformar, recortar y proyectar la línea. Los colores de los extremos son independientes de la iluminación. El cursor se desplaza a la proyección del segundo extremo tras el recorte en profundidad. Si toda la línea queda fuera del intervalo de profundidad de la cámara, el cursor permanece en su sitio.
 - Las coordenadas respetan `ORIGIN` y `SCALE`, y el área de dibujo activa recorta las escrituras de color y profundidad. `GLINE` ignora `MASK` y `PENWIDTH`.
+- Con `SCREEN ANTIALIAS ON`, cada píxel cubierto que gana la prueba de profundidad mezcla el trazo con el fondo y actualiza la profundidad y, si está activo, el identificador de objeto. Dibuja el fondo antes de la línea para que se vea en los bordes suavizados.
 - Se conserva `INK`. La orden valida el array y comprueba que los argumentos sean finitos antes de dibujar o mover el cursor.
 
 En este ejemplo el segmento pasa por detrás de la mitad izquierda del triángulo y por delante de la mitad derecha.
@@ -1150,6 +1228,16 @@ Sin el color transparente final opcional, las formas afines reciben 13 argumento
 
 `samples/3d-cube-tquad.bas` lee sus ocho vértices y las conexiones de sus seis caras de `DATA`. Usa `q=1/Z3` tras la proyección y borra el buffer de profundidad en cada fotograma. Pulsa T para alternar entre `TMESH` y seis llamadas a `TQUAD`, y C para alternar el límite de 60 FPS.
 
+En `samples/3d-cube-bilinear.bas`, los dos cubos giran a la vez y solo uno usa `SCREEN BILINEAR ON`. La imagen del centro muestra la textura elegida a tamaño real. Al arrancar, los cubos usan la textura de 64 × 64 píxeles. Pulsa T para alternar entre 64 × 64 y 32 × 32 sin cambiar el ángulo de los cubos. El programa genera la textura de 32 × 32 una sola vez con `TRECTANGLE` y `SCREEN MIPMAP ON`. Al dibujar los cubos, `MIPMAP` permanece desactivado.
+
+Pulsa 0 para detener el giro y ver las caras de frente a 256 × 256 píxeles. Con R puedes probar una copia ampliada de antemano y sin filtrar. En esa copia, cada texel ocupa un bloque de color uniforme de 4 × 4 píxeles si partes de 64 × 64 y de 8 × 8 si partes de 32 × 32. Puedes seguir usando T para cambiar de resolución. F intercambia los lados y Espacio detiene o reanuda el giro.
+
+En `samples/3d-mipmap.bas`, la línea 110 activa el filtrado bilineal en ambos lados con `SCREEN BILINEAR ON`. El bucle dibuja el mismo suelo en cada mitad con una llamada a `TQUAD` (línea 260). Lo único que cambia entre ambas es el ajuste de `SCREEN MIPMAP` (línea 240). La profundidad inversa pasa de `q=1` en el borde cercano a `q=1/8` en el lejano.
+
+Fíjate en las baldosas más cercanas. En ambos lados se distinguen los mismos puntos. Al fondo, cada píxel de la pantalla abarca muchos más texels de los cuatro que combina el filtro bilineal. Sin `MIPMAP` aparecen ondas que parecen desplazarse por las baldosas. Con `MIPMAP`, el filtro trabaja sobre una copia más pequeña de la textura que ya contiene el color medio de cada grupo de texels. Así se reduce el parpadeo al fondo y se conserva el detalle en primer plano.
+
+Pulsa Espacio para hacer una pausa. Sin apartar la vista de una baldosa, pulsa F para intercambiar los lados y verla con y sin `MIPMAP`. Pulsa Espacio de nuevo para reanudar el movimiento o Esc para salir.
+
 `samples/g-tunnel-tquad.bas` usa dos anillos límite y 48 paredes `TQUAD` con corrección de perspectiva nativa, con profundidad inversa proporcional al radio proyectado de cada anillo. Así elimina las subdivisiones a lo largo de la profundidad del túnel; los segmentos angulares siguen siendo necesarios para representar su forma cilíndrica. Su mapeado cilíndrico sustituye al anterior mapeado UV radial logarítmico.
 
 `samples/3d-cube-textured-light.bas` empieza con un cubo texturado en pausa y una luz puntual cercana, con fuerte atenuación por distancia y poca luz ambiente. Mueve el ratón para comparar los cuatro valores de brillo señalados en los vértices de la cara más visible; F cambia a iluminación amplia y V alterna esos indicadores. ESPACIO reanuda o pausa el giro. Pulsa 1 para texturas en perspectiva sin modular, 2 para iluminación, T para alternar cuadriláteros nativos y parejas de triángulos, G para la aleta Gouraud que comparte el buffer de profundidad, M para animar la luz, C para alternar el límite de FPS y ESC para salir. Continúa los ejemplos `3d-cube-tquad.bas` y `3d-cube-light.bas`.
@@ -1157,6 +1245,8 @@ Sin el color transparente final opcional, las formas afines reciben 13 argumento
 `samples/g-texture-transparent.bas` crea una sola reja con fondo magenta mediante `SPRITE$` para una comparación 2D compacta sobre un damero. Cuatro columnas muestran `TRECTANGLE` con UV automáticas, `TRECTANGLE` con UV explícitas que repiten la textura, `TTRIANGLE` y `TQUAD`. Dos filas comparan llamadas opacas con llamadas que añaden el color final `6` (magenta), dejando ver el fondo por los huecos de la reja. ESC sale. Para texturas en perspectiva y profundidad compartida, continúa con `samples/3d-cube-transparent.bas`.
 
 `samples/game-dungeon.bas` dibuja el laberinto con `TMESH ... SCENE`. Arranca en LIVE con hasta cuatro mapas de sombras al 25 % de la anchura y la altura de la pantalla. Las luces se mueven con las llamas, así que el juego recalcula los mapas activos en cada fotograma. Pulsa L para pasar por FLAT (iluminación uniforme), COLOR (antorchas que parpadean y un farol que se mueve contigo), SHADOWS (reutiliza los mapas de sombras) y volver a LIVE. Pulsa Q para cambiar la escala de los mapas (100 %, 75 %, 50 % o 25 %).
+
+En Dungeon, pulsa 1 para activar o desactivar el filtrado bilineal y 2 para hacer lo mismo con el mipmapping. Ambos empiezan desactivados y se pueden combinar. Prueba el primero junto a una pared y el segundo mirando al fondo de un pasillo mientras avanzas. Pulsa F para comparar los FPS sin sincronización vertical.
 
 En LIVE y SHADOWS, las antorchas visibles tienen prioridad al repartir los mapas de `MESHSHADOW`. El juego comprueba el campo de visión de la cámara y traza una línea hasta cada llama cercana para detectar si una pared o la puerta cerrada la ocultan. Si queda un mapa libre, una antorcha fuera de pantalla también puede proyectar sombra. Cuando una antorcha cede su mapa a otra, el juego desvanece la sombra anterior y aumenta poco a poco la intensidad de la nueva. La función `FNShadowBlend` y el procedimiento `updateShadow` controlan esta transición (BLEND).
 
@@ -1487,6 +1577,7 @@ Ejemplo
 + BSAVE "img.png"[,gscr$]       Pantalla o variable → PNG
 + BLOAD "img.png"[,gscr$]       PNG → pantalla o variable
 + BLOAD "img.png",gscr$ AS RGBA   PNG → variable con alfa por píxel
++ IMGWIDTH(gscr$) | IMGHEIGHT(gscr$)    Ancho y alto de la imagen en píxeles
 + recorte$ = CROP$(gscr$,x,y,w,h)   Extrae un rectángulo de una imagen como cadena gráfica
 
 Notas rápidas
@@ -1495,6 +1586,7 @@ Notas rápidas
 - Ejemplo: `SCREEN gscr$ : LOCATE 2,2 : GPRINT "ESTADO" : FRAME 30` muestra juntos la imagen restaurada y el texto superpuesto.
 - `BSAVE "img.png",gscr$` usa las dimensiones codificadas en la cadena gráfica; `BLOAD "img.png",gscr$` carga el PNG en la cadena conservando sus propias dimensiones. Estas formas no modifican la pantalla principal.
 - `BLOAD "img.png",gscr$ AS RGBA` almacena cuatro canales de 8 bits por píxel. La transparencia del PNG puede proceder de un canal alfa o de la información de transparencia de la imagen, como una entrada transparente de la paleta. Los píxeles opacos tienen alfa 255. `AS RGBA` exige un destino de cadena. `BSAVE "img.png",gscr$` guarda un PNG con alfa si recibe una cadena RGBA. `BSAVE "img.png"` guarda en RGB la pantalla ya compuesta.
+- `IMGWIDTH(gscr$)` e `IMGHEIGHT(gscr$)` miden una imagen RGB o RGBA en píxeles, independientemente de `WIDTH`, `HEIGHT`, `ORIGIN` y `SCALE`. Aceptan expresiones como `IMGWIDTH(Fotograma$(I))` o `IMGHEIGHT(CROP$(Hoja$,0,0,16,24))`. Una cadena gráfica mal formada da `Invalid value`. Véase el ejemplo de `MAT PLOT` en 6.2.
 - `CROP$(gscr$,x,y,w,h)` admite una cadena gráfica RGB o RGBA y devuelve otra del mismo formato. Las coordenadas son píxeles de la imagen, con `(0,0)` en la esquina superior izquierda, independientemente de `MODE`, `ORIGIN` y `SCALE`. Usa coordenadas enteras no negativas y tamaños enteros positivos. El rectángulo debe caber completo en la imagen. Las coordenadas o tamaños inválidos dan `Invalid argument` y una cadena gráfica mal formada da `Invalid value`.
 - `BLOAD "img.png"` y `SCREEN gscr$` exigen que las dimensiones de la imagen/cadena coincidan exactamente con el `MODE` activo; en caso contrario dan `Invalid value` sin modificar la pantalla.
 - Los nombres de fichero PNG son expresiones de cadena, como `"img.png"`, `P$` o `P$+".png"`. Las comillas delimitan los literales de cadena; el nombre resultante debe tener la extensión `.png`.
@@ -1527,7 +1619,7 @@ Alterna las imágenes a la máxima velocidad posible y muestra la tasa medida. A
                                 Evalúa colisiones de ese sprite en `(x,y)` sin dibujarlo ni modificar el mapa interno.
 + SPRITE DEL id                 Elimina `id` del mapa interno de colisión sprite-sprite.
 + SPRITE MOVE id,x,y[,t] [ALPHA a]        Redibuja el último sprite asociado a `id` en `(x,y)`.
-                                Si se omite `t`, reutiliza la transparencia guardada en el último `SPRITE ... ,id`.
+                                Si omites `t`, se conserva el color transparente actual. Un nuevo valor de `t` se aplica también a los movimientos posteriores.
 + gscr$ = SPRITE$(x1,y1,x2,y2)  Captura la región lógica definida por los dos puntos y devuelve la cadena con el sprite.
 + COLMODE n                     Activa detección de colisiones en `SPRITE`: 0=off, 1=color, 2=sprite, 3=ambas.
 + COLCOLOR [c]                  En colisión por color: sin `c` detecta cualquier color distinto de `PAPER`; con `c`, solo ese color.
@@ -1578,7 +1670,7 @@ Patrones recomendados (claridad vs rendimiento)
   + Resuelve en BASIC la respuesta física (separación, rebotes, masas, prioridades).
   + Dibuja al final con `SPRITE`/`SPRITE MOVE`, normalmente en `COLMODE 0`.
   + Ventaja: control total sobre la física; suele ser la opción correcta si buscas rebotes "de bolas" o interacción entre muchos cuerpos móviles.
-- `SPRITE MOVE id,...` es la opción recomendada para animación por frame: reutiliza el sprite ya registrado para ese `id`.
+- Para mover la misma imagen, usa `SPRITE MOVE id,...`. Reutiliza los píxeles decodificados al registrar el sprite. Si modificas la variable o el elemento del array de origen, el sprite registrado conserva su imagen. Para cambiar de fotograma, vuelve a dibujar con `SPRITE` usando el mismo `id` y la nueva imagen.
 - `SPRITE DEL id` está pensado para altas/bajas de entidades (desapariciones, destrucciones), no como operación masiva en cada frame.
 
 Modelo mental del motor de colisiones (el "por qué")
@@ -2263,12 +2355,14 @@ Notas sobre el patrón de FILES / CAT
 - El patrón se aplica solo a los ficheros.
 
 Notas sobre CD
-- La raíz virtual es el directorio de trabajo del proceso al arrancar el intérprete, que puede ser distinto del directorio del ejecutable o script.
+- Por defecto, la raíz virtual (`/`) es el directorio de trabajo desde el que arrancas AVL BASIC. Puede ser distinto del directorio del ejecutable.
+- Si el programa que indicas en la línea de comandos está fuera de ese árbol, su directorio se convierte en la raíz virtual solo para esa ejecución. Puedes indicar una ruta absoluta o relativa. La raíz se conserva aunque el programa ejecute `CHAIN`.
+- Por ejemplo, si desde `bin` ejecutas `avl-basic ../demo/main.bas`, tanto `BLOAD "imagen.png", A$` como `BLOAD "/imagen.png", A$` leen `demo/imagen.png`. Si ejecutas `avl-basic samples/main.bas`, la raíz sigue siendo `bin`, incluso si `samples` es un enlace a otro directorio.
 - `CD ".."` sube un nivel en el árbol virtual; si ya está en la raíz, permanece en ella.
 - `CD "/"` vuelve a la raíz virtual.
 - Se siguen los alias de directorio explícitos (enlaces simbólicos o junctions) bajo la raíz virtual, incluidos los destinos físicamente externos. `..` recorre el árbol virtual, no el padre físico del destino de un enlace.
 - El árbol virtual ayuda a evitar errores accidentales de rutas. No es un sandbox de seguridad: el acceso a los ficheros sigue dependiendo de los permisos del usuario en el sistema operativo.
-- Las rutas con `/` al inicio se interpretan desde la raíz virtual; el resto, desde el directorio virtual actual.
+- Las rutas que empiezan por `/` parten de la raíz virtual. Las rutas relativas parten del directorio virtual actual en modo inmediato y del directorio del programa durante su ejecución (ver 9.4).
 - `CD` solo cambia el directorio virtual actual visible para el usuario. `LOAD`, `RUN` y `CHAIN` no hacen ningún `CD` implícito.
 - En este repositorio, los ejemplos incluidos están en `samples/`, sus PNG de apoyo en `samples/assets/`.
 
@@ -2294,8 +2388,8 @@ Notas
 - Si el nombre carece de extensión, se añade `.bas`. `LOAD` también admite la extensión explícita `.bak` para recuperar una copia de seguridad.
 - `SAVE` requiere un programa en memoria. Al sobrescribir un programa modificado, conserva su versión anterior en un único fichero `.bak` de la misma carpeta y sustituye el `.bas` por el nuevo fichero completo en una sola operación. Por ejemplo, al guardar cambios en `juego.bas` se crea o se reemplaza `juego.bak`. Guardar contenido idéntico conserva la copia de seguridad existente.
 - Para recuperar una copia, usa `LOAD "juego.bak"`, revisa el programa con `LIST` o `EDIT` y usa `SAVE "juego-recuperado.bas"` para guardarlo con otro nombre.
-- Las rutas de programa usan el árbol virtual lógico descrito en 9.3: `..` se limita en su raíz y se rechazan las rutas absolutas del sistema y las UNC. OPEN de ficheros de datos produce el error 26 si `..` intenta subir por encima de la raíz virtual (sección 5.2).
-- Cuando cargas un programa con `LOAD`, `RUN "fichero"` o `CHAIN`, AVL BASIC recuerda el directorio de ese fichero como “directorio del programa”.
+- Dentro de BASIC, las rutas de programa se resuelven en el árbol virtual de la sección 9.3. `..` se detiene en la raíz y se rechazan las rutas de unidad y las rutas UNC. `OPEN` produce el error 26 si `..` intenta subir por encima de la raíz virtual (sección 5.2).
+- Al ejecutar un fichero desde la línea de comandos o cargarlo con `LOAD`, `RUN "fichero"` o `CHAIN`, AVL BASIC recuerda su directorio como “directorio del programa”.
 - Ese directorio del programa solo sirve para resolver rutas relativas usadas desde dentro del programa, por ejemplo en `BLOAD/BSAVE` y en `CHAIN/MERGE` ejecutados por el propio programa. No modifica el `CD` actual.
 - `MERGE` y `CHAIN MERGE` no cambian el directorio del programa ya asociado.
 - Si el programa actual no proviene de un fichero cargado desde disco, las rutas relativas usadas dentro del programa se resuelven desde el directorio virtual actual.
@@ -2394,6 +2488,7 @@ Color & pantalla
 + RGB(n|r,g,b|"r,g,b"|"colortk")  Devuelve un color RGB numérico
 + RGB$(n|r,g,b|"r,g,b"|"colortk")  Devuelve un color como cadena `"r,g,b"`
 + WIDTH | HEIGHT  Ancho y alto del lienzo gráfico en píxeles
++ IMGWIDTH(gscr$) | IMGHEIGHT(gscr$)  Ancho y alto de una imagen RGB o RGBA en píxeles (véase 6.6)
 + XMIN | XMAX | YMIN | YMAX | BORDER  Parámetros de escala actuales
 + XPOS | YPOS | HPOS | VPOS  Coordenadas del cursor gráfico y del cursor de texto
 + TEST(x,y)  Devuelve el color del píxel en las coordenadas `(x,y)`

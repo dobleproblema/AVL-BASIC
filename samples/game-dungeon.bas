@@ -2,10 +2,12 @@
 20 ' Find the key, open the gate and reach the escape portal.
 30 ' W/S or UP/DOWN walks; LEFT/RIGHT turns; A/D strafes; SPACE runs; E opens the gate.
 40 ' L cycles flat, colour, shadows and moving shadows. Q changes the shadow map size.
+42 ' 1 toggles bilinear filtering and 2 toggles mipmapping. Both start off.
 45 ' F VSYNC; M map; V resolution; U fullscreen; J window; R restart; B music; N mute; ESC exit.
 50 ScreenMode=960 : MODE ScreenMode : SCREEN : SCREEN FULL OFF : MOUSE OFF : RAD : PAPER 0 : CLG : MAT BASE 0
 60 N=19 : SyncEnabled=1 : SCREEN SYNC ON : MapOn=0 : Radius=0.18
 65 Lighting=3 : MapScale=.25 : MaxMaps=4
+67 BilinearOn=0 : MipmapOn=0
 70 Nt=12 : No=14 : Detail=2 : LampY=.77
 80 DIM W(N-1,N-1),Seen(N-1,N-1),Rows$(N-1)
 90 DIM Ox(No-1),Oy(No-1),Wnx(Nt-1),Wny(Nt-1),Kind(No-1),Art(2,31,15),Pal(10)
@@ -321,12 +323,15 @@
 4480   As$="OFF" : IF Music AND Won=0 THEN As$="ON"
 4490   IF Muted THEN As$="MUTE"
 4500   LOCATE 2,0 : GPRINT "AVL DUNGEON  ";CanvasW;"x";CanvasH;"  KEY:";Ks$
+4502   LOCATE CanvasW\8-22,0 : GPRINT "1 BILINEAR  2 MIPMAP"
 4505   LightText$="FLAT" : IF Lighting=1 THEN LightText$="COLOR"
 4506   IF Lighting=2 THEN LightText$="SHADOWS"
 4507   IF Lighting=3 THEN LightText$="LIVE"
 4508   IF Lighting>=2 THEN LightText$=LightText$+" "+TRIM$(STR$(MapScale*100))+"%"
 4509   Info$="--" : IF Fps>0 THEN Info$=TRIM$(STR$(INT(Fps+.5)))
 4510   Info$=Info$+" FPS  VSYNC:"+SyncText$+"  L:"+LightText$+"  AUDIO:"+As$ : INK RGB(143,174,182) : LOCATE 2,1 : GPRINT Info$
+4512   CALL filterStatus(CanvasW-136,BilinearOn)
+4514   CALL filterStatus(CanvasW-48,MipmapOn)
 4520   IF T<MsgT THEN MOVE 16,55:LABEL LEFT$(Msg$,CanvasW\8-4)
 4530   MOVE 16,31 : LABEL "W/S WALK  ARROWS TURN/WALK  A/D STRAFE  SPACE RUN  E GATE  B MUSIC"
 4540   MOVE 16,15 : LABEL "M MAP  L LIGHT  Q SIZE  F VSYNC  R RESET  V RES  U FULL  J WIN  N MUTE  ESC"
@@ -335,6 +340,13 @@
 4570   BIGFONT TRANSPARENT : INK Pal(10) : LOCATE CanvasW/32-6,CanvasH/32-1 : GPRINT "YOU ESCAPED!"
 4580   SMALLFONT TRANSPARENT : INK RGB(232,208,147) : LOCATE CanvasW/16-13,CanvasH/32+1 : GPRINT "R - RETURN TO THE DUNGEON"
 4590 SUBEND
+4592 DEF SUB filterStatus(CenterX,Enabled)
+4593   IF Enabled THEN
+4594     MOVE CenterX-8,CanvasH-17 : LABEL "ON",RGB(255,201,101)
+4595   ELSE
+4596     MOVE CenterX-12,CanvasH-17 : LABEL "OFF"
+4597   ENDIF
+4598 SUBEND
 4600 ' Original PCM assets, loaded once; channel 1 music, 2 steps, 3-5 events
 4610 DEF SUB loadAudio
 4620   AUDIO ON : Music=1 : Muted=0
@@ -660,4 +672,13 @@
 21130 DEF SUB displayInput
 21140   IF K$="U" THEN SCREEN FULL ON
 21150   IF K$="J" THEN SCREEN FULL OFF
+21160   IF K$<>"1" AND K$<>"2" THEN EXIT SUB
+21165   IF K$="1" THEN
+21170     BilinearOn=1-BilinearOn
+21175     IF BilinearOn THEN SCREEN BILINEAR ON ELSE SCREEN BILINEAR OFF
+21180   ELSE
+21185     MipmapOn=1-MipmapOn
+21190     IF MipmapOn THEN SCREEN MIPMAP ON ELSE SCREEN MIPMAP OFF
+21195   ENDIF
+21200   Fps=0 : Count=0 : TLast=TIME
 21210 SUBEND

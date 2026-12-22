@@ -380,7 +380,7 @@ impl Interpreter {
     fn draw_textured_mesh(
         &mut self,
         compiled: &CompiledTexturedMesh,
-        texture: CachedTexture,
+        image: CachedTexture,
     ) -> BasicResult<()> {
         let scene = self.mesh_scene(compiled.scene)?;
         let blocked = self.begin_mesh_draw()?;
@@ -400,6 +400,7 @@ impl Interpreter {
         } else {
             None
         };
+        let (texture, cutout) = image.mesh();
         let corners = TextureCorners {
             uv,
             lighting,
@@ -424,13 +425,7 @@ impl Interpreter {
                     &compiled.depth,
                     blocked,
                     |graphics, depth, width, height| {
-                        mesh.draw(
-                            graphics,
-                            Some((&texture.texture, texture.cutout)),
-                            depth,
-                            width,
-                            height,
-                        )
+                        mesh.draw(graphics, Some((texture, cutout)), depth, width, height)
                     },
                 );
             }
@@ -487,12 +482,7 @@ impl Interpreter {
             blocked,
             |graphics, depth, width, height| {
                 graphics.draw_prepared_perspective_texture_mesh(
-                    &texture.texture,
-                    prepared,
-                    texture.cutout,
-                    depth,
-                    width,
-                    height,
+                    texture, prepared, cutout, depth, width, height,
                 )
             },
         )

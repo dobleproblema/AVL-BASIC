@@ -5390,16 +5390,18 @@ fn uppercase_leading_help(line: &mut String) {
 }
 
 fn is_contextual_subcommand(word: &str, chars: &[char], start: usize) -> bool {
-    let command_words: &[&str] =
-        if word.eq_ignore_ascii_case("FULL") || word.eq_ignore_ascii_case("SYNC") {
-            &["SCREEN"]
-        } else if word.eq_ignore_ascii_case("DEL") {
-            &["SPRITE"]
-        } else if word.eq_ignore_ascii_case("WHEEL") {
-            &["MOUSE", "ON"]
-        } else {
-            return false;
-        };
+    let command_words: &[&str] = if ["FULL", "SYNC", "ANTIALIAS", "BILINEAR", "MIPMAP"]
+        .iter()
+        .any(|name| word.eq_ignore_ascii_case(name))
+    {
+        &["SCREEN"]
+    } else if word.eq_ignore_ascii_case("DEL") {
+        &["SPRITE"]
+    } else if word.eq_ignore_ascii_case("WHEEL") {
+        &["MOUSE", "ON"]
+    } else {
+        return false;
+    };
     let skip_space = |mut end: usize| {
         while end > 0 && (chars[end - 1].is_whitespace() || chars[end - 1] == CURSOR_MARKER) {
             end -= 1;
@@ -8526,7 +8528,13 @@ mod tests {
 
     #[test]
     fn screen_subcommands_ignore_variable_case_preferences_and_keep_editor_carets() {
-        for (name, display) in [("full", "FuLl"), ("sync", "SyNc")] {
+        for (name, display) in [
+            ("full", "FuLl"),
+            ("sync", "SyNc"),
+            ("antialias", "AntiAlias"),
+            ("bilinear", "BiLinear"),
+            ("mipmap", "MipMap"),
+        ] {
             let keyword = name.to_ascii_uppercase();
             let cases = HashMap::from([
                 (keyword.clone(), display.to_string()),

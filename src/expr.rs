@@ -92,6 +92,17 @@ pub trait EvalContext {
     fn with_string_variable<R, F: FnOnce(&str) -> R>(&mut self, _name: &str, _f: F) -> Option<R> {
         None
     }
+    fn named_image_dimensions(
+        &mut self,
+        name: &str,
+        indexes: Option<&[i32]>,
+    ) -> BasicResult<(usize, usize)> {
+        let value = match indexes {
+            Some(indexes) => self.get_array_value(name, indexes)?,
+            None => self.get_variable(name)?,
+        };
+        Graphics::image_dimensions(&value.into_string()?)
+    }
     fn string_variable_slice(
         &mut self,
         name: &str,
@@ -362,6 +373,8 @@ impl Expr {
                     "RIGHT$" => return eval_right_function(ctx, args),
                     "MID$" => return eval_mid_function(ctx, args),
                     "CROP$" => return eval_crop_function(ctx, args),
+                    "IMGWIDTH" => return eval_image_size(ctx, args, true).map(Value::number),
+                    "IMGHEIGHT" => return eval_image_size(ctx, args, false).map(Value::number),
                     _ => {}
                 }
                 let values = eval_call_args(ctx, name, args)?;
@@ -1237,21 +1250,31 @@ fn eval_array_name_args(
 }
 
 fn eval_array_value(ctx: &mut impl EvalContext, name: &str, args: &[Expr]) -> BasicResult<Value> {
+    with_array_indexes(ctx, args, |ctx, indexes| ctx.get_array_value(name, indexes))
+}
+
+// Evaluate subscripts exactly once, left to right, before looking up storage.
+// Most image arrays have one or two subscripts and need no heap allocation.
+pub(crate) fn with_array_indexes<C: EvalContext, R>(
+    ctx: &mut C,
+    args: &[Expr],
+    read: impl FnOnce(&mut C, &[i32]) -> BasicResult<R>,
+) -> BasicResult<R> {
     match args.len() {
         1 => {
             let index = eval_index(ctx, &args[0])?;
-            ctx.get_array_value(name, &[index])
+            read(ctx, &[index])
         }
         2 => {
             let indexes = [eval_index(ctx, &args[0])?, eval_index(ctx, &args[1])?];
-            ctx.get_array_value(name, &indexes)
+            read(ctx, &indexes)
         }
         _ => {
             let indexes = args
                 .iter()
                 .map(|arg| eval_index(ctx, arg))
                 .collect::<BasicResult<Vec<_>>>()?;
-            ctx.get_array_value(name, &indexes)
+            read(ctx, &indexes)
         }
     }
 }
@@ -1289,6 +1312,34 @@ fn eval_direct_numeric_function(
         name
     };
     let result = match name {
+        // Only handle the original arities. Invalid arities retain the
+        // usual argument evaluation (including errors and side effects).
+        "LEN" if args.len() == 1 => eval_len_function(ctx, args)?.as_number()?,
+        "ASC" if args.len() == 1 => eval_asc_function(ctx, args)?.as_number()?,
+        "VAL" if args.len() == 1 => {
+            if let Some(name) = direct_string_variable_name(&args[0]) {
+                if let Some(n) = ctx.with_string_variable(name, parse_basic_val) {
+                    return Ok(Some(n));
+                }
+            }
+            parse_basic_val(&args[0].eval(ctx)?.into_string()?)
+        }
+        // A literal needle has no effects. For a computed needle the
+        // ordinary numeric path must observe the old left-to-right order.
+        "INSTR" if args.len() == 2 => {
+            if let Expr::Str(needle) = &args[1] {
+                if let Some(name) = direct_string_variable_name(&args[0]) {
+                    if let Some(i) =
+                        ctx.with_string_variable(name, |t| instr_position(t, needle, 1))
+                    {
+                        return Ok(Some(i as f64));
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        "IMGWIDTH" => eval_image_size(ctx, args, true)?,
+        "IMGHEIGHT" => eval_image_size(ctx, args, false)?,
         "ABS" if args.len() == 1 => args[0].eval_number(ctx)?.abs(),
         "INT" if args.len() == 1 => args[0].eval_number(ctx)?.floor(),
         "FIX" if args.len() == 1 => {
@@ -1435,6 +1486,33 @@ fn eval_crop_function(ctx: &mut impl EvalContext, args: &[Expr]) -> BasicResult<
     crop(&source.eval(ctx)?.into_string()?)
 }
 
+fn eval_image_size(ctx: &mut impl EvalContext, args: &[Expr], width: bool) -> BasicResult<f64> {
+    let [source] = args else {
+        return Err(BasicError::new(ErrorCode::ArgumentMismatch));
+    };
+    let (w, h) = if let Some(name) = direct_string_variable_name(source) {
+        ctx.named_image_dimensions(name, None)?
+    } else if let Some((name, args)) = string_array_access(source) {
+        with_array_indexes(ctx, args, |ctx, indexes| {
+            ctx.named_image_dimensions(name, Some(indexes))
+        })?
+    } else {
+        Graphics::image_dimensions(&source.eval(ctx)?.into_string()?)?
+    };
+    Ok(if width { w } else { h } as f64)
+}
+
+pub(crate) fn string_array_access(expr: &Expr) -> Option<(&str, &[Expr])> {
+    match expr {
+        Expr::ArrayOrCall {
+            name,
+            args,
+            kind: ArrayOrCallKind::Array,
+        } if name.ends_with('$') => Some((name, args)),
+        _ => None,
+    }
+}
+
 fn image_integer(value: f64) -> BasicResult<usize> {
     if !(0.0..=u32::MAX as f64).contains(&value) || value.fract() != 0.0 {
         return Err(BasicError::new(ErrorCode::InvalidArgument));
@@ -1521,7 +1599,7 @@ fn eval_right_function(ctx: &mut impl EvalContext, args: &[Expr]) -> BasicResult
     Ok(Value::string(right_string(&text, count)))
 }
 
-fn direct_string_variable_name(expr: &Expr) -> Option<&str> {
+pub(crate) fn direct_string_variable_name(expr: &Expr) -> Option<&str> {
     let Expr::Var(name) = expr else {
         return None;
     };

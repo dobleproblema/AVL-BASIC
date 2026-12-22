@@ -56,6 +56,7 @@ fn bands_match_the_whole_frame_including_depth_bits_ids_and_fog() {
         })
         .collect();
     let texture = Texture {
+        mipmaps: Default::default(),
         width: 5,
         height: 3,
         pixels: (0..15)
@@ -126,30 +127,55 @@ fn bands_match_the_whole_frame_including_depth_bits_ids_and_fog() {
             reference.set_mesh_id(Some(83));
             reference.set_mesh_fog(Some((0x8c5090, 1.2, 3.8)));
         }
-        let mut candidate = reference.clone();
-        let mut a = depth.clone();
-        let mut b = depth.clone();
-        let tex = Some((&texture, true));
-        mesh.paint(&mut (&mut reference, a.as_mut_slice()), tex);
-        // The clipped rectangle excludes both left and right columns. Check
-        // the complete buffers so a shifted band origin cannot go unnoticed.
-        let bounds = std::mem::take(&mut mesh.extent);
-        let jobs_per_worker = if views.len() > 2 { 5 } else { 2 };
-        bounds.draw_bands(&mut candidate, &mut b, 5, jobs_per_worker, |band| {
-            mesh.paint(band, tex)
-        });
-        assert!(reference.buffer_dirty);
-        assert!(a.iter().zip(&b).all(|(p, q)| p.to_bits() == q.to_bits()));
-        assert_eq!(reference.buffer_dirty, candidate.buffer_dirty);
-        assert_eq!(reference.buffer, candidate.buffer);
-        assert_eq!(reference.owner, candidate.owner);
-        assert_eq!(reference.mesh_effects.ids, candidate.mesh_effects.ids);
+        let filtered = TextureFilters {
+            bilinear: true,
+            mipmap: true,
+        }
+        .perspective(&texture, Some(Texture::HOLE));
+        compare_bands(&mesh, &texture, reference.clone(), depth.clone());
+        compare_bands(&mesh, &filtered, reference, depth.clone());
     }
+}
+
+fn compare_bands(
+    mesh: &ReceiverMesh<'_>,
+    sampler: &(impl Sampler + Sync),
+    mut reference: Graphics,
+    mut a: Vec<f64>,
+) {
+    let mut candidate = reference.clone();
+    let mut b = a.clone();
+    let tex = Some((sampler, true));
+    mesh.paint(&mut (&mut reference, a.as_mut_slice()), tex);
+    // The clipped rectangle excludes both left and right columns. Check
+    // the complete buffers so a shifted band origin cannot go unnoticed.
+    let mut bounds = bands::Extent::default();
+    for (triangle, _) in &mesh.triangles {
+        triangle.extend(&mut bounds);
+    }
+    let jobs_per_worker = if mesh.views.len() > 2 { 5 } else { 2 };
+    bounds.draw_bands(&mut candidate, &mut b, 5, jobs_per_worker, |band| {
+        mesh.paint(band, tex)
+    });
+    assert!(reference.buffer_dirty);
+    assert!(a.iter().zip(&b).all(|(p, q)| p.to_bits() == q.to_bits()));
+    assert_eq!(reference.buffer_dirty, candidate.buffer_dirty);
+    assert_eq!(reference.buffer, candidate.buffer);
+    assert_eq!(reference.owner, candidate.owner);
+    assert_eq!(reference.mesh_effects.ids, candidate.mesh_effects.ids);
 }
 
 #[test]
 fn large_tquad_preserves_clipped_depth_texels_ids_holes_and_cursor() {
-    let (w, h) = (379, 231);
+    check_large_tquad(379, 231);
+}
+
+#[test]
+fn aligned_depth_bands_preserve_the_clipped_margin_and_all_fragments() {
+    check_large_tquad(379, 240);
+}
+
+fn check_large_tquad(w: usize, h: usize) {
     let mut image = Graphics::new_canvas(w, h);
     image.w_left = 7;
     image.w_top = 13;
@@ -161,6 +187,7 @@ fn large_tquad_preserves_clipped_depth_texels_ids_holes_and_cursor() {
     image.buffer_dirty = false;
     let key = resolve_color_number(7);
     let tex = Texture {
+        mipmaps: Default::default(),
         width: 3,
         height: 2,
         pixels: vec![0x78152a, key, 0xffc003, 0x3784a1, 0x7061dd, key],

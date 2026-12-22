@@ -1,7 +1,7 @@
 //! Windows flip-model presentation. BASIC keeps rendering into its CPU framebuffer.
 mod runtime;
 
-use super::PresentationViewport;
+use super::{cursor_windows::physical_client_size, PresentationViewport};
 use crate::error::{BasicError, BasicResult, ErrorCode};
 use crate::graphics::Graphics;
 use crate::interpreter::profile::FrameWait;
@@ -105,6 +105,55 @@ impl Drop for SurfaceWindow {
     }
 }
 
+// Windows can switch an idle window from a hardware overlay to desktop
+// composition. Their DPI filters give thin lines different weights. Supply
+// both with a 1:1 image and keep minifb coordinates for the HWND and input.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SurfaceSize {
+    client: (usize, usize),
+    buffer: (usize, usize),
+}
+
+impl SurfaceSize {
+    fn new(
+        client: (usize, usize),
+        logical: (usize, usize),
+        pixels: impl FnOnce() -> Option<(usize, usize)>,
+    ) -> Self {
+        // Leave the proportional fullscreen viewport and its sampling alone.
+        let buffer = if client == logical {
+            pixels().unwrap_or(client)
+        } else {
+            client
+        };
+        Self { client, buffer }
+    }
+
+    fn destination(
+        self,
+        logical: (usize, usize),
+    ) -> (PresentationViewport, D2D1_INTERPOLATION_MODE) {
+        if self.client == logical {
+            // DPI rounding can alter the aspect by one pixel. Fill both axes exactly.
+            let (width, height) = self.buffer;
+            (
+                PresentationViewport {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                },
+                D2D1_INTERPOLATION_MODE_LINEAR,
+            )
+        } else {
+            (
+                PresentationViewport::fit(logical, self.client).unwrap(),
+                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+            )
+        }
+    }
+}
+
 pub(super) struct Presenter {
     chain: IDXGISwapChain1,
     gpu: ID3D11DeviceContext,
@@ -113,7 +162,8 @@ pub(super) struct Presenter {
     // The flip chain must release its association before destroying its HWND.
     surface: SurfaceWindow,
     logical: (usize, usize),
-    size: (usize, usize),
+    parent: HWND,
+    size: SurfaceSize,
     dxgi: IDXGIDevice1,
     synchronized: bool,
     surface_shown: bool,
@@ -124,7 +174,9 @@ pub(super) struct Presenter {
 impl Presenter {
     pub(super) fn new(window: &Window, logical: (usize, usize)) -> Result<Self> {
         let parent = HWND(window.get_window_handle());
-        let size = window.get_size();
+        let size = SurfaceSize::new(window.get_size(), logical, || {
+            physical_client_size(parent.0)
+        });
         unsafe {
             let runtime = Runtime::load()?;
             let (device, gpu) = runtime.device()?;
@@ -133,11 +185,11 @@ impl Presenter {
             require_uncapped_presentation(&factory)?;
             // Flip-model and GDI cannot safely alternate on one HWND. Keep minifb's
             // window for input and fallback; disabled children forward input to it.
-            let surface = SurfaceWindow::new(parent, size)?;
+            let surface = SurfaceWindow::new(parent, size.client)?;
             let format = DXGI_FORMAT_B8G8R8A8_UNORM;
             let desc = DXGI_SWAP_CHAIN_DESC1 {
-                Width: size.0 as u32,
-                Height: size.1 as u32,
+                Width: size.buffer.0 as u32,
+                Height: size.buffer.1 as u32,
                 Format: format,
                 SampleDesc: DXGI_SAMPLE_DESC {
                     Count: 1,
@@ -187,6 +239,7 @@ impl Presenter {
                 canvas,
                 surface,
                 logical,
+                parent,
                 size,
                 dxgi,
                 synchronized: false,
@@ -200,7 +253,7 @@ impl Presenter {
 
     fn set_target(&self) -> Result<()> {
         unsafe {
-            if self.size != self.logical {
+            if self.size.buffer != self.logical {
                 let surface: IDXGISurface = self.chain.GetBuffer(0)?;
                 let target = self.draw.CreateBitmapFromDxgiSurface(&surface, None)?;
                 self.draw.SetTarget(&target);
@@ -209,13 +262,13 @@ impl Presenter {
         Ok(())
     }
 
-    fn resize(&mut self, size: (usize, usize)) -> Result<()> {
+    fn resize(&mut self, size: SurfaceSize) -> Result<()> {
         unsafe {
             self.draw.SetTarget(None);
             self.chain.ResizeBuffers(
                 0,
-                size.0 as u32,
-                size.1 as u32,
+                size.buffer.0 as u32,
+                size.buffer.1 as u32,
                 DXGI_FORMAT_UNKNOWN,
                 DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING,
             )?;
@@ -224,8 +277,8 @@ impl Presenter {
                 None,
                 0,
                 0,
-                size.0 as i32,
-                size.1 as i32,
+                size.client.0 as i32,
+                size.client.1 as i32,
                 SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOMOVE,
             )?;
         }
@@ -248,6 +301,7 @@ impl Presenter {
         if size.0 == 0 || size.1 == 0 {
             return Ok(());
         }
+        let size = SurfaceSize::new(size, self.logical, || physical_client_size(self.parent.0));
         if self.size != size {
             self.resize(size)?;
         }
@@ -258,11 +312,11 @@ impl Presenter {
                 self.dxgi.SetMaximumFrameLatency(if sync { 1 } else { 3 })?;
                 self.synchronized = sync;
             }
-            if size == self.logical {
+            if size.buffer == self.logical {
                 let back: ID3D11Texture2D = self.chain.GetBuffer(0)?;
                 self.gpu.UpdateSubresource(&back, 0, None, src, pitch, 0);
             } else {
-                let viewport = PresentationViewport::fit(self.logical, size).unwrap();
+                let (viewport, interpolation) = size.destination(self.logical);
                 let region = D2D_RECT_F {
                     left: viewport.x as f32,
                     top: viewport.y as f32,
@@ -271,20 +325,16 @@ impl Presenter {
                 };
                 self.canvas.CopyFromMemory(None, src, pitch)?;
                 self.draw.BeginDraw();
-                self.draw.Clear(Some(&D2D1_COLOR_F {
-                    r: 0.,
-                    g: 0.,
-                    b: 0.,
-                    a: 1.,
-                }));
-                self.draw.DrawBitmap(
-                    &self.canvas,
-                    Some(&region),
-                    1.,
-                    D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-                    None,
-                    None,
-                );
+                if size.client != self.logical {
+                    self.draw.Clear(Some(&D2D1_COLOR_F {
+                        r: 0.,
+                        g: 0.,
+                        b: 0.,
+                        a: 1.,
+                    }));
+                }
+                self.draw
+                    .DrawBitmap(&self.canvas, Some(&region), 1., interpolation, None, None);
                 self.draw.EndDraw(None, None)?;
             }
             if sync {
@@ -316,5 +366,51 @@ unsafe fn require_uncapped_presentation(factory: &IDXGIFactory2) -> Result<()> {
         Ok(())
     } else {
         Err(DXGI_ERROR_UNSUPPORTED.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dpi_blit_fills_the_client_without_changing_basic_dimensions() {
+        for (logical, pixels) in [
+            ((640, 480), (960, 720)),
+            ((641, 481), (801, 601)),
+            ((641, 480), (962, 720)),
+        ] {
+            let size = SurfaceSize::new(logical, logical, || Some(pixels));
+            assert_eq!(size.client, logical);
+            assert_eq!(size.buffer, pixels);
+            let (view, filter) = size.destination(logical);
+            assert_eq!((view.x, view.y), (0, 0));
+            assert_eq!((view.width, view.height), pixels);
+            assert_eq!(filter, D2D1_INTERPOLATION_MODE_LINEAR);
+        }
+    }
+
+    #[test]
+    fn native_or_unavailable_dpi_keeps_direct_upload() {
+        let logical = (640, 480);
+        for pixels in [None, Some(logical)] {
+            let size = SurfaceSize::new(logical, logical, || pixels);
+            assert_eq!(size.client, logical);
+            assert_eq!(size.buffer, logical);
+        }
+    }
+
+    #[test]
+    fn fullscreen_keeps_its_proportional_nearest_neighbor_viewport() {
+        let logical = (640, 480);
+        let client = (1920, 1080);
+        let size = SurfaceSize::new(client, logical, || panic!("unexpected DPI query"));
+        assert_eq!(size.buffer, client);
+        let (view, filter) = size.destination(logical);
+        assert_eq!(
+            (view.x, view.y, view.width, view.height),
+            (240, 0, 1440, 1080)
+        );
+        assert_eq!(filter, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
     }
 }

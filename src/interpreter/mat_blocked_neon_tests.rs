@@ -1,4 +1,16 @@
-use super::try_multiply;
+use super::Matrix;
+
+fn try_multiply(
+    a: &[f64],
+    b: &[f64],
+    out: &mut [f64],
+    m: usize,
+    k: usize,
+    n: usize,
+    threads: usize,
+) -> bool {
+    super::try_multiply(Matrix::dense(a, m, k), Matrix::dense(b, k, n), out, threads)
+}
 
 #[test]
 fn neon_mat_product_preserves_order_across_panels_and_workers() {

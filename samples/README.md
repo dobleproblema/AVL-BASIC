@@ -1,11 +1,11 @@
 # AVL BASIC sample gallery
 
-Explore the built-in 3D engine in the first two demos. The **170 runnable
+Explore the built-in 3D engine in the first two demos. The **175 runnable
 programs** also include games, numerical algorithms, interactive explorers,
 and focused teaching examples.
 
 The 23 visual highlights below are followed by the complete
-170-program catalog. On GitHub, select any image or program name
+175-program catalog. On GitHub, select any image or program name
 to inspect its BASIC source.
 
 See the [historical examples](historical/README.md) for earlier implementations
@@ -255,6 +255,7 @@ Every image above was captured from the real Rust runtime.
 ## Suggested learning routes
 
 - **From solid meshes to perspective textures.** `3d-cube2.bas` uses one mesh from DATA and one depth buffer to draw two cubes with `FMESH`. `3d-cube-mesh.bas` switches among flat colors, Gouraud shading and texture mapping for a single cube. In `3d-cube-tquad.bas`, press T to compare one `TMESH` call with six `TQUAD` calls for the same textured cube.
+- **Compare texture filters up close and at a distance.** In [the two cubes](3d-cube-bilinear.bas), press 0 for a front view, then T to compare the macaw’s beak at 64 × 64 and 32 × 32 with bilinear filtering off and on. On [the moving floor](3d-mipmap.bas), watch how mipmapping reduces shimmer in the distance. Press Space to pause either demo and F to swap sides.
 - **Load a textured mesh from a library.** [`3d-kaykit-cabinet.bas`](3d-kaykit-cabinet.bas) imports the same [mesh library](lib/furniture-bits/cabinet_medium_decorated/cabinet_medium_decorated.bas) as Room, loads its separate PNG texture, and draws the cabinet with `TMESH ... SCENE`. [OBJ-to-DATA guide](obj-to-data/README.md).
 - **Build a room from imported models.** [`3d-furniture-room-lights.bas`](3d-furniture-room-lights.bas) uses `MESHBOUNDS` to place the table on the rug and the cactus on the table. `MESHPICK` identifies the visible object under the mouse. Press Q to change the resolution of both shadow maps. Moving the armchair updates them. The [interior module](lib/furniture-room/interior.bas) builds the walls, floor, door and openwork wall decoration.
 - **See which light casts each shadow.** In [the two-lamp room](3d-furniture-room-lights.bas), each light’s shadow map includes the other lamp, even when it is off. Press 1 to switch off the red lamp and see its shadow on the left wall. Press 1 again, then 2, to see the blue lamp's shadow across the picture on the right wall. In the [daylight variant](3d-furniture-room.bas), watch the cactus’s shadow on the table. Press M to switch between per-light and global shadows, then press L to turn off the lamp and see the daylight alone.
@@ -301,7 +302,7 @@ Every image above was captured from the real Rust runtime.
 - **Save and recover data:** `f-scores.bas` → `f-text.bas` → `f-records.bas`.
 - **Reuse routines across programs.** Run [`rule30.bas`](rule30.bas) for a text pattern, then [`g-cellular-automata.bas`](g-cellular-automata.bas) for an interactive comparison of Rules 30 and 90. Both import [`lib/automata.bas`](lib/automata.bas). `Automata.FNCell(L,C,R,RuleNo)` computes one cell, and `CALL Automata.NextGeneration(Cells,RuleNo)` updates the caller's whole array.
 
-## Full catalog — 170 programs
+## Full catalog — 175 programs
 
 The catalog separates polished pieces from small, purposeful probes. That
 makes the latter easier to find without pretending every test is a headline
@@ -340,14 +341,14 @@ demo.
 | <a id="sample-g-arkanoid"></a><a id="sample-game-arkanoid"></a>[`game-arkanoid.bas`](game-arkanoid.bas) [★](#highlight-game-arkanoid) | A playable brick-breaker with stereo sound effects and sprite/color collisions. | sprite collisions, color collisions, mouse input, AUDIO, WAV |
 | <a id="sample-g-chess960"></a>[`g-chess960.bas`](g-chess960.bas) [★](#highlight-g-chess960) | Generate legal Chess960 back ranks, rendered with real pieces and one-key rerolls. | DEF SUB, constrained randomization, sprites |
 | <a id="sample-g-crystal"></a><a id="sample-game-crystal"></a>[`game-crystal.bas`](game-crystal.bas) [★](#highlight-game-crystal) | Rescue the golden core, then demolish one of three crystal constructions with ten shots; switch between three 4:3 resolutions, fullscreen and windowed presentation. Starts in a window with the mouse pointer hidden. | GOSUB, shared arrays, fixed-step Verlet/PBD, GTRIANGLE, depth buffer, AUDIO, WAV, CSV |
-| <a id="sample-g-dungeon"></a><a id="sample-game-dungeon"></a>[`game-dungeon.bas`](game-dungeon.bas) [★](#highlight-game-dungeon) | Find the gold key, unlock the gate and escape by torchlight. Up to four torches cast moving shadows in LIVE. Press L to compare lighting modes and Q to resize the shadow maps. [Original with raycasting](historical/game-dungeon.bas) · [Screenshot](historical/game-dungeon.png). | TMESH SCENE, FMESH, RGBA, MESHLIGHT ADD, MESHSHADOW, MESHFOG, AUDIO, WAV |
+| <a id="sample-g-dungeon"></a><a id="sample-game-dungeon"></a>[`game-dungeon.bas`](game-dungeon.bas) [★](#highlight-game-dungeon) | Find the gold key, unlock the gate and escape by torchlight. Up to four torches cast moving shadows in LIVE. Press L to compare lighting modes and Q to resize the shadow maps. Toggle bilinear filtering with 1 and mipmapping with 2. [Original with raycasting](historical/game-dungeon.bas) · [Screenshot](historical/game-dungeon.png). | TMESH SCENE, FMESH, RGBA, MESHLIGHT ADD, MESHSHADOW, MESHFOG, AUDIO, WAV |
 | <a id="sample-g-dungeon-cpc"></a><a id="sample-game-dungeon-cpc"></a>[`game-dungeon-cpc.bas`](game-dungeon-cpc.bas) | Play the same 16:9 maze at 640x360, 960x540 or 1280x720 with the original melody and bass arranged for three CPC voices, percussion yielding to game effects and a three-part victory fanfare; no WAV files required. Shares the resolution, fullscreen and VSYNC controls with Dungeon. | DEF SUB, DEF FN, LOCAL, array references, block IF, MODE, SCREEN FULL, SCREEN SYNC, FRAME, SOUND, ENV, ENT, DATA, ON SQ, channel rendezvous, DDA raycasting, TQUAD, perspective correction, vertex lighting, light map, ALPHA |
 | <a id="sample-g-dustline"></a><a id="sample-game-dustline"></a>[`game-dustline.bas`](game-dustline.bas) [★](#highlight-game-dustline) | Race a banked dirt circuit with controllable drifts, persistent pixel mud, ramp jumps, a session-best ghost and colored sector times. Press 1 for 960×540 or 2 for 1280×720. | DEF SUB, multiline DEF FN, LOCAL, array references, block IF, procedure error handling, BLOAD, TRECTANGLE, ALPHA, fixed-step physics, KEYDOWN, AUDIO, sequential files, spatial indexing, MODE, SCREEN FULL, SCREEN SYNC |
 | <a id="sample-g-loan"></a>[`g-loan.bas`](g-loan.bas) | Graphical loan calculator with optional amortization table. | GINPUT, DEF FN, formatted output |
 | <a id="sample-g-maze"></a>[`g-maze.bas`](g-maze.bas) [★](#highlight-g-maze) | A fresh maze appears with its solution stitched through it in a dashed path. | DFS/Prim, bit masks, path reconstruction |
 | <a id="sample-g-random"></a>[`g-random.bas`](g-random.bas) | Random walk runs until it reaches the border. | RND, DRAW, boundary detection |
 
-### 3D, lighting, and texture mapping (32)
+### 3D, lighting, and texture mapping (34)
 
 | Sample | What it demonstrates | Techniques |
 |---|---|---|
@@ -374,7 +375,9 @@ demo.
 | <a id="sample-g-mesh-shadow"></a><a id="sample-3d-mesh-shadow"></a>[`3d-mesh-shadow.bas`](3d-mesh-shadow.bas) | Save the view from the lamp and apply the shadow to the ground. Set LZ to -.5 to move the shadow toward you. [Screenshot](showcase/3d-mesh-shadow.png). | MESHSHADOW MAP, MESHSHADOW USE, MESHCAMERA, TMESH, FMESH |
 | <a id="sample-g-furniture-room-lights"></a><a id="sample-3d-furniture-room-lights"></a>[`3d-furniture-room-lights.bas`](3d-furniture-room-lights.bas) [★](#highlight-3d-furniture-room-lights) | Walk with WASD and look around with the arrow keys. Click a lamp or press 1 or 2 to toggle it. H cycles through both shadow maps, no shadows and red only. Q changes the shadow map resolution, C switches camera views and T changes the tabletop. | TMESH, SCENE, MESHLIGHT ADD, MESHSHADOW MAP, MESHSHADOW USE, MESHSHADOW SCALE, MAT |
 | <a id="sample-g-furniture-room"></a><a id="sample-3d-furniture-room"></a>[`3d-furniture-room.bas`](3d-furniture-room.bas) | Press M to compare two shadow techniques in daylight. PER LIGHT blocks only the lamp. GLOBAL darkens the final image in shadowed areas. Walk with WASD and look around with the arrow keys. Click the lamp or press L to switch it on and off. Click the door to open or close it. Hold the left mouse button on the armchair and use WASD to move it. H toggles shadows, Q changes the shadow map resolution, G toggles fog, V toggles vertical sync and F toggles the 60 FPS cap. R resets the camera and Esc exits. [Screenshot](showcase/3d-furniture-room.png). | IMPORT, FMESH, TMESH, SCENE, MESHPOSE, MESHCAMERA, MESHLIGHT SUN, MESHLIGHT ADD, MESHBOUNDS, MESHVISIBLE, MESHID, MESHPICK, MESHFOG, MESHSHADOW MAP, MESHSHADOW USE, MESHSHADOW, MESHSHADOW SCALE, RGBA |
-| <a id="sample-g-cube-tquad"></a><a id="sample-3d-cube-tquad"></a>[`3d-cube-tquad.bas`](3d-cube-tquad.bas) | Eight vertices defined in DATA and six native perspective-correct TQUAD faces form a spinning textured cube with depth testing. | 3D projection, DATA, perspective correction, depth buffer, TQUAD |
+| <a id="sample-g-cube-tquad"></a><a id="sample-3d-cube-tquad"></a>[`3d-cube-tquad.bas`](3d-cube-tquad.bas) | Press T to draw the same rotating cube with one TMESH call or six TQUAD calls. C toggles the 60 FPS cap. | 3D projection, DATA, depth buffer, TMESH, TQUAD |
+| <a id="sample-g-cube-bilinear"></a><a id="sample-3d-cube-bilinear"></a>[`3d-cube-bilinear.bas`](3d-cube-bilinear.bas) | Compare bilinear filtering on two cubes. Press 0 for a front view and T to switch between 64 x 64 (default) and 32 x 32. R toggles a pre-enlarged copy, F swaps sides and Space pauses or resumes rotation. | SCREEN BILINEAR, SCREEN MIPMAP, BLOAD, TRECTANGLE, SPRITE$, TMESH, UV coordinates |
+| <a id="sample-g-mipmap"></a><a id="sample-3d-mipmap"></a>[`3d-mipmap.bas`](3d-mipmap.bas) | Watch the distant tiles shimmer as the floor moves. Both sides use bilinear filtering, but only one uses mipmapping. Press Space to pause or resume and F to swap sides. | SCREEN MIPMAP, SCREEN BILINEAR, SPRITE$, TQUAD, perspective correction |
 | <a id="sample-g-cube-transparent"></a><a id="sample-3d-cube-transparent"></a>[`3d-cube-transparent.bas`](3d-cube-transparent.bas) | Six perspective-correct grille faces rotate over a four-corner Gouraud background; transparent texels reveal farther faces and background colors through a shared depth buffer. | TQUAD, color-key transparency, SPRITE$, perspective correction, GTRIANGLE, RGB interpolation, shared depth buffer |
 | <a id="sample-g-demo"></a><a id="sample-3d-demo"></a>[`3d-demo.bas`](3d-demo.bas) | Filled rotating cube behind a diagonal text scroll. | 3D projection, FTRIANGLE, LDIR |
 | <a id="sample-g-gouraud"></a><a id="sample-3d-gouraud"></a>[`3d-gouraud.bas`](3d-gouraud.bas) | A mathematical surface rendered with a software Z-buffer and per-vertex lighting. | Z-buffer, barycentric rasterization, vertex lighting |
@@ -405,14 +408,14 @@ demo.
 | <a id="sample-g-parametric2"></a>[`g-parametric2.bas`](g-parametric2.bas) | Rainbow Lissajous curve traces a three-by-four ratio. | DEF FN, Lissajous curve, RGB |
 | <a id="sample-g-parametric3"></a>[`g-parametric3.bas`](g-parametric3.bas) | Dense rainbow Lissajous curve uses adjacent frequencies. | DEF FN, Lissajous curve, RGB |
 
-### Plotting, charts, and mathematical visualization (23)
+### Plotting, charts, and mathematical visualization (24)
 
 | Sample | What it demonstrates | Techniques |
 |---|---|---|
 | <a id="sample-g-axis-labels"></a>[`g-axis-labels.bas`](g-axis-labels.bas) | Demonstrates automatic tick spacing, dense explicit steps, fractional crossings, and label orientation. | XAXIS and YAXIS, CROSSAT, adaptive labels |
 | <a id="sample-g-axis"></a>[`g-axis.bas`](g-axis.bas) | Minimal shifted-axis example using SCALE and CROSSAT. | SCALE, CROSSAT, XAXIS and YAXIS |
 | <a id="sample-g-bifurcation"></a>[`g-bifurcation.bas`](g-bifurcation.bas) [★](#highlight-g-bifurcation) | Explore chaos by clicking into a rainbow logistic-map bifurcation diagram. | logistic map, Lyapunov exponent, mouse zoom |
-| <a id="sample-g-diffraction"></a>[`g-diffraction.bas`](g-diffraction.bas) | Compare double-slit fringes, circular-aperture rings, and a triangular aperture's six-pointed star on a 1024 × 1024 grid, with separate matrix and drawing times. | MAT, TRN, MAP, Hadamard product, Fourier optics |
+| <a id="sample-g-diffraction"></a>[`g-diffraction.bas`](g-diffraction.bas) | Compare double-slit fringes, circular-aperture rings, and a triangular aperture's six-pointed star on a 1024 × 1024 grid, with separate matrix and drawing times. | MAT PLOT, TRN, MAP, Hadamard product, Fourier optics |
 | <a id="sample-g-function"></a>[`g-function.bas`](g-function.bas) | Plots sine from a string expression with axes. | GRAPH, string expression, axes |
 | <a id="sample-g-function2"></a>[`g-function2.bas`](g-function2.bas) | Plots tangent directly across multiple discontinuities. | GRAPH, discontinuities, SCALE |
 | <a id="sample-g-function2b"></a>[`g-function2b.bas`](g-function2b.bas) | Manually plots tangent while skipping discontinuity jumps. | DEF FN, error handling, discontinuity filtering |
@@ -421,6 +424,7 @@ demo.
 | <a id="sample-g-function5"></a>[`g-function5.bas`](g-function5.bas) | Plots sinc with sampled stems and labeled axes. | DEF FN, GRAPH, sample stems |
 | <a id="sample-g-function6"></a>[`g-function6.bas`](g-function6.bas) | Plots a composite trigonometric-exponential string expression. | GRAPH, string expression, SCALE |
 | <a id="sample-g-function7"></a>[`g-function7.bas`](g-function7.bas) | Plots an enormous polynomial with exponential tick labels. | DEF FN, exponential labels, axes |
+| <a id="sample-g-mat-plot"></a>[`g-mat-plot.bas`](g-mat-plot.bas) | Compare waves from one source or two sources in phase or in opposition. Press P to change the palette, C to change the contrast and Space to pause. | MAT PLOT, MAP, wave interference |
 | <a id="sample-g-origin-scale"></a>[`g-origin-scale.bas`](g-origin-scale.bas) | Four independent mathematical canvases share one screen: plots, data, axes and fractals. | DEF SUB, ORIGIN and SCALE, GRAPHRANGE |
 | <a id="sample-g-regression"></a>[`g-regression.bas`](g-regression.bas) | Fits and plots a linear regression from DATA. | least squares, DATA, GRAPH |
 | <a id="sample-g-scale"></a>[`g-scale.bas`](g-scale.bas) | Demonstrates axis-label placement on a data scale. | SCALE, CROSSAT, axis labels |
@@ -433,10 +437,11 @@ demo.
 | <a id="sample-g-scale8"></a>[`g-scale8.bas`](g-scale8.bas) | Builds a DATA-driven bar chart with scaled axes. | DATA, RECTANGLE, scaled axes |
 | <a id="sample-g-tomography"></a>[`g-tomography.bas`](g-tomography.bas) | Scan a capsule from multiple angles and explore the reconstructed slices, volume and sinogram. | X-ray projections, filtered back projection, matrix products, volume rendering |
 
-### Drawing, color, and coordinate primitives (12)
+### Drawing, color, and coordinate primitives (13)
 
 | Sample | What it demonstrates | Techniques |
 |---|---|---|
+| <a id="sample-g-antialias"></a>[`g-antialias.bas`](g-antialias.bas) | Compare circles and arcs with and without smoothing. Enlarged edges reveal individual pixels. Space swaps the two sides. | SCREEN ANTIALIAS, CIRCLE, CIRCLER, TEST |
 | <a id="sample-clover"></a><a id="sample-g-clover"></a>[`g-clover.bas`](g-clover.bas) | Draws 5,000 four-leaf clovers at random positions and presents a frame after each one. | DEF SUB, FCIRCLE, CIRCLE, FRECTANGLE, SWAP, FRAME |
 | <a id="sample-g-colors"></a>[`g-colors.bas`](g-colors.bas) | Documents supported color syntaxes with labeled swatches. | INK and PAPER, RGB, named colors |
 | <a id="sample-g-demo2"></a>[`g-demo2.bas`](g-demo2.bas) | Tiny random circle-and-fill drawing test. | CIRCLE, FILL, RND |
@@ -471,7 +476,7 @@ demo.
 | <a id="sample-g-usflag"></a>[`g-usflag.bas`](g-usflag.bas) | Draws a text-cell United States flag. | LOCATE, GPRINT, PAPER |
 | <a id="sample-usflag"></a>[`usflag.bas`](usflag.bas) | Draws the United States flag in the terminal with foreground and background colors. | PRINT, COLOR, TAB, USING |
 
-### Sprites, images, and frame animation (11)
+### Sprites, images, and frame animation (12)
 
 | Sample | What it demonstrates | Techniques |
 |---|---|---|
@@ -485,6 +490,7 @@ demo.
 | <a id="sample-g-sprite4"></a>[`g-sprite4.bas`](g-sprite4.bas) | Drags a sprite while restoring its captured background. | mouse events, background capture, SPRITE |
 | <a id="sample-g-sprite5"></a>[`g-sprite5.bas`](g-sprite5.bas) | Demonstrates both color and sprite collision modes. | COLMODE, HITTEST, HITID |
 | <a id="sample-g-swap"></a>[`g-swap.bas`](g-swap.bas) | Benchmarks swapping two full-screen graphics buffers. | BLOAD, SCREEN, SWAP |
+| <a id="sample-g-texture-rgba"></a>[`g-texture-rgba.bas`](g-texture-rgba.bas) | One textured quad rotates and scales a fairy against a starry sky. SPACE pauses, A compares RGB and RGBA, B toggles bilinear filtering and M toggles mipmapping. | TQUAD, BLOAD AS RGBA, IMGWIDTH, IMGHEIGHT, rotation, zoom, SCREEN BILINEAR, SCREEN MIPMAP |
 | <a id="sample-g-texture-rotation"></a>[`g-texture-rotation.bas`](g-texture-rotation.bas) | Two textured triangles turn a translucent picture over a background. | TTRIANGLE, ALPHA, BLOAD, FRAME |
 
 ### Input, events, and timing (8)

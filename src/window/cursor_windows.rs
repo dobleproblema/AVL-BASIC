@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[path = "confinement_windows.rs"]
 mod confinement;
+pub(super) use confinement::physical_client_size;
 
 const WM_SETCURSOR: u32 = 0x0020;
 const WM_NCDESTROY: u32 = 0x0082;

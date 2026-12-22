@@ -145,7 +145,8 @@ impl Interpreter {
         if matches!(mapping, TextureMapping::Affine(_)) && !blocked {
             self.ensure_graphics_window()?;
         }
-        let texture = self.eval_compiled_texture(source)?;
+        let image = self.decode_texture(source, false)?;
+        let texture = &image.texture;
         match mapping {
             TextureMapping::Affine(expressions) => {
                 let mut vertices = [[0.0; 4]; N];
@@ -157,10 +158,17 @@ impl Interpreter {
                 let [x0, y0, u0, v0] = vertices[0];
                 let [x1, y1, u1, v1] = vertices[1];
                 let [x2, y2, u2, v2] = vertices[2];
-                if let Some(alpha) = alpha {
+                if image.is_rgba() {
+                    self.graphics.rgba_polygon(
+                        texture,
+                        vertices,
+                        transparent,
+                        alpha.unwrap_or(1.0),
+                    )?;
+                } else if let Some(alpha) = alpha {
                     if N == 3 {
                         self.graphics.textured_triangle_with_alpha(
-                            &texture,
+                            texture,
                             x0,
                             y0,
                             u0,
@@ -179,7 +187,7 @@ impl Interpreter {
                     } else {
                         let [x3, y3, u3, v3] = vertices[3];
                         self.graphics.textured_quad_with_alpha(
-                            &texture,
+                            texture,
                             x0,
                             y0,
                             u0,
@@ -202,7 +210,7 @@ impl Interpreter {
                     }
                 } else if N == 3 {
                     self.graphics.textured_triangle_with_transparency(
-                        &texture,
+                        texture,
                         x0,
                         y0,
                         u0,
@@ -220,7 +228,7 @@ impl Interpreter {
                 } else {
                     let [x3, y3, u3, v3] = vertices[3];
                     self.graphics.textured_quad_with_transparency(
-                        &texture,
+                        texture,
                         x0,
                         y0,
                         u0,
@@ -246,6 +254,9 @@ impl Interpreter {
                 values,
                 stride,
             } => {
+                if image.is_rgba() {
+                    return Err(self.err(ErrorCode::InvalidValue));
+                }
                 let mut vertices = [[0.0, 0.0, 1.0, 0.0, 0.0, 255.0, 255.0, 255.0]; N];
                 // Functions in these expressions may REDIM or rebind the array.
                 // Evaluate once, left to right, and resolve the depth alias last.
@@ -279,7 +290,7 @@ impl Interpreter {
                 let result = if N == 3 {
                     self.graphics
                         .perspective_textured_triangle_with_transparency(
-                            &texture,
+                            texture,
                             [vertices[0], vertices[1], vertices[2]],
                             depth,
                             width,
@@ -288,7 +299,7 @@ impl Interpreter {
                         )
                 } else {
                     self.graphics.perspective_textured_quad_with_transparency(
-                        &texture,
+                        texture,
                         [vertices[0], vertices[1], vertices[2], vertices[3]],
                         depth,
                         width,

@@ -321,10 +321,11 @@ Quick notes
 
 Commands
 + MAT name = expression           Assignment and expressions with matrices and vectors
-+ MAT BASE 0|1                    Starting index for `MAT PRINT/INPUT/READ` and structural operations (default 0)
++ MAT BASE 0|1                    Starting index for `MAT PRINT/INPUT/READ/PLOT` and structural operations (default 0)
 + MAT PRINT list                  Prints array rows/columns with USING, COLOR, and side-by-side blocks
 + MAT INPUT list                  Requests the array elements in the console
 + MAT READ list                   Consumes `DATA` and fills the arrays
++ MAT PLOT A,Pal,x,y,width,height[,low,high]  Draws a numeric matrix with a palette (see 6.2).
 
 Functions
 + DET(expr)                       Determinant of a numeric matrix (respects `MAT BASE`)
@@ -683,8 +684,9 @@ channel. Binary files and random-access records are not supported.
 + CLOSE                                     Closes all data files
 
 Channels and paths
-- The virtual root is the process's working directory when the interpreter starts;
-  it may differ from the directory containing the executable or script.
+- By default, the virtual root is the working directory at startup. If you run
+  a program outside that tree from the command line, its directory becomes the
+  root for that run only (see section 9.3).
 - The channel is an expression whose value must be an exact integer from 1 to 255.
   A fractional, non-finite, or out-of-range channel raises error 26. Use `#` in
   statements, but not in `EOF(1)`.
@@ -799,6 +801,9 @@ Each creates or replaces its own named demonstration file beside the program.
 + SCREEN FULL ON             Presents the graphics window fullscreen with proportional scaling
 + SCREEN FULL OFF            Returns to the fixed normal window size
 + SCREEN SYNC ON|OFF         Enables/disables display synchronization for explicit FRAME calls
++ SCREEN ANTIALIAS ON|OFF    Smooths lines and outlines
++ SCREEN BILINEAR ON|OFF     Interpolates four neighboring texels
++ SCREEN MIPMAP ON|OFF       Selects a texture resolution to reduce shimmer
 + SCREEN gscr$               Restores an opaque image to the graphics buffer; FRAME presents it in programs
 + CLG                        Clears the active viewport with the current PAPER color
 + CLG OFFSCREEN              Clears the active viewport in the graphics buffer; shown on the next FRAME
@@ -943,10 +948,37 @@ Example (`SCALE` with border and axes in user units)
 
 Sample `samples/g-origin-scale.bas` draws four graphics examples, each with its own scale, in four `ORIGIN` viewports without clearing the earlier ones.
 
+Line smoothing and texture filtering
+
+The three settings are independent. They start `OFF` at startup, at the beginning of each `RUN` and after `SCREEN CLOSE`. `MODE`, `SCREEN`, `SCREEN graphics$` and `CLG` preserve them. Change them between draws in the same frame. They apply only to subsequent drawing.
+
+This example compares classic drawing on the left with all three settings on the right. Look at the enlarged squares at the top, the reduced checkerboard in the middle and the sloping line below. At a fourfold reduction on each axis, the filtered checkerboard takes on the average color of the squares.
+
+```basic
+10 MODE 640 : SCREEN : PAPER 0 : CLG OFFSCREEN
+20 FOR Y=0 TO 7 : FOR X=0 TO 7
+30   PLOT X,Y,IIF((X+Y) MOD 2,7,9)
+40 NEXT X : NEXT Y
+50 T$=SPRITE$(0,0,7,7) : CLG OFFSCREEN
+60 FOR X=24 TO 336 STEP 312
+70   IF X=336 THEN SCREEN ANTIALIAS ON : SCREEN BILINEAR ON : SCREEN MIPMAP ON
+80   TRECTANGLE T$,X,192,X+280,432
+90   TRECTANGLE T$,X,72,X+280,160,0,0,1120,352
+100  DRAW X,20,X+280,58,1
+110 NEXT X
+120 FRAME
+```
+
+- In `samples/g-antialias.bas`, press Space to swap sides and compare the edges of the arcs.
+- In `samples/3d-cube-bilinear.bas`, press 0 for a front view, then T to compare the curve of the macaw’s beak at 64 × 64 and 32 × 32.
+- In `samples/3d-mipmap.bas`, watch the distant tiles as the floor moves. At first, only the right side uses `MIPMAP`.
+- In `samples/game-dungeon.bas`, press 1 to toggle bilinear filtering and 2 to toggle mipmapping.
+
 6.2 Basic plotting
 
 + MOVE x,y | MOVER dx,dy          Graphics cursor
 + PLOT x,y[,c] / PLOTR dx,dy[,c]  Point
++ MAT PLOT A,Pal,x,y,width,height[,low,high]  Draws A using the colors in Pal.
 + DRAW x1,y1[,x2,y2[,c]]          Line; omitting x2,y2 connects cursor -> (x1,y1)
 + DRAWR dx,dy[,c]                 Relative line
 + GRAPH expr|expr$                Plots a function (`expr` literal or string with the expression) using `X`
@@ -960,6 +992,7 @@ Sample `samples/g-origin-scale.bas` draws four graphics examples, each with its 
 Quick notes (plotting)
 - If color `c` is passed to `PLOT/DRAW`, it takes priority over the current `INK`.
 - `MASK` with no arguments is equivalent to `MASK 255` (solid line, no masking).
+- `SCREEN ANTIALIAS ON` blends the stroke with the background according to pixel coverage. It applies to `DRAW`, `DRAWR`, `GRAPH` segments and the outlines of `RECTANGLE`, `TRIANGLE`, `CIRCLE` and `CIRCLER`. It respects `PENWIDTH` and advances `MASK` once per step. `PLOT`, text and filled shapes keep their usual rendering. `TEST` returns the blended color.
 - `GRAPH` draws using the current `INK`, `PENWIDTH` and `MASK`.
 - `GRAPH` requires `SCALE` to be active (if the scale is physical, it raises an error).
 - `expr` must be an evaluable numeric expression (for example, `SIN(X)`, `FNX(X)`). `FNX` without parentheses is not valid.
@@ -967,6 +1000,7 @@ Quick notes (plotting)
 - The independent variable is always `X`; if `expr` does not depend on `X`, an error is raised. `GRAPH` restores the previous value of `X` afterwards, or removes it if it did not exist.
 - `step` must be numeric; if a string/array is passed, `TYPE_MISMATCH` occurs.
 - If `step` is omitted, `GRAPH` uses a default value of about 1 horizontal pixel in the active plotting range.
+- With `SCREEN ANTIALIAS ON`, `GRAPH` keeps fractional pixel positions when joining samples. This smooths nearly horizontal slopes without changing the step or the number of function evaluations. See the bottom of the curve in `samples/g-function7.bas`.
 - If `expr` returns a non-numeric value, `GRAPH` raises `TYPE_MISMATCH`.
 - `GRAPH` range priority: `GRAPHRANGE` > explicit `XAXIS/YAXIS` ranges > `SCALE`.
 - In `XAXIS/YAXIS`, only the explicitly passed limits count for `GRAPH` (`xmin,xmax` / `ymin,ymax`); axes without those parameters do not change the range.
@@ -975,6 +1009,32 @@ Quick notes (plotting)
 - If the function is not defined at some point (for example, asymptotes), `GRAPH` skips those points without stopping the program.
 - `GRAPH` avoids joining the two opposite sides of a discontinuity with a straight line (for example, `TAN`), so it does not draw false asymptotes.
 - `GRAPH` automatically clips to the active rectangle: it does not draw outside the axis/scale range.
+
+Drawing a matrix with MAT PLOT
+
+Use a numeric matrix `A` and a numeric vector `Pal` containing BASIC palette colors or `RGB(...)` values. Pass both names without subscripts. `MAT BASE` selects the first active index on both axes and in the vector. Base 1 skips row 0, column 0 and `Pal(0)`.
+
+- `A(x,y)` follows the graphics axes. The first index increases to the right and the second upwards. The first active element appears at the lower left.
+- Without limits, each value selects the nearest index in `Pal`. Ties go to the higher index. Values outside the range use the first or last color.
+- With `low,high`, the lower limit maps to the first active color and the upper limit to the last. Intermediate values are mapped linearly before rounding. Both limits must be finite and the upper limit must exceed the lower one.
+- `x,y` locate the lower left corner. Width and height are positive sizes in graphics units. With the default origin and scale, `0,0,WIDTH,HEIGHT` fills the canvas. Drawing respects `ORIGIN`, `SCALE` and viewport clipping.
+- Enlargement samples the cell containing the pixel center. Reduction samples the nearest grid point starting at the origin. This preserves the central peak when reducing a 1024 × 1024 matrix to 400 × 400.
+- Drawing leaves the cursor and ink unchanged and ignores `MASK` and `PENWIDTH`. Use `FRAME` to display the result in a program.
+
+Here `MAT READ` reads both values of each image column before moving on to the next. The bottom row is blue, white and red. The top row reverses those colors. The label shows the captured image size, `600 x 300`.
+
+```basic
+10 MODE 640,360 : SCREEN : MAT BASE 0 : PAPER 0 : CLG OFFSCREEN
+20 DIM A(2,1),P(2) : MAT READ A
+30 P(0)=4 : P(1)=1 : P(2)=2
+40 MAT PLOT A,P,20,20,600,300,-1,1
+50 S$=SPRITE$(20,20,619,319)
+60 MOVE 20,340 : LABEL TRIM$(STR$(IMGWIDTH(S$)))+" x "+TRIM$(STR$(IMGHEIGHT(S$))),1
+70 FRAME : PAUSE 2000 : SCREEN CLOSE : END
+80 DATA -1,1,0,0,1,-1
+```
+
+Try `samples/g-mat-plot.bas` to change the palette and contrast with P and C as two waves travel across the screen. In `samples/g-diffraction.bas`, the left panel uses indices and the right panel maps intensity to color with explicit limits.
 
 6.3 Figures
 
@@ -1040,27 +1100,45 @@ Quick notes (plotting)
 + FILL x,y[,c]                     Flood-fill from the specified position
 
 Quick notes (figures)
-- The angles of `CIRCLE/FCIRCLE` respect `DEG` or `RAD` (see 8).
+- Angles in `CIRCLE`, `CIRCLER`, `FCIRCLE` and `FCIRCLER` follow `DEG` or `RAD` (see 8).
 - Angular reference on screen: `0 deg` right, `90 deg` down, `180 deg` left, `270 deg` up (increasing clockwise).
-- `asp` controls the aspect ratio of the circle (Y/X).
-- Radius `r` is in user units (if `SCALE` is active, it adapts automatically).
+- In user units, the horizontal radius is `r*asp` and the vertical radius is `r`. The default `asp` is 1. `SCALE` transforms each radius according to the scale of its axis.
+- With `SCREEN ANTIALIAS OFF` and a solid stroke (`MASK 255`), `CIRCLE` and `CIRCLER` use eight-way symmetry for full circles with equal on-screen radii. The outline forms a closed boundary for `FILL`.
+- With `SCREEN ANTIALIAS ON`, `CIRCLE` and `CIRCLER` keep fractional pixel positions for the center and radii of circles, ellipses and arcs. The `MASK` pattern advances continuously from the start of the stroke, even across clipped portions. Each pixel blends with its background only once. `FCIRCLE` and `FCIRCLER` render identically in both modes.
 - `RECTANGLE/TRIANGLE` respect `MASK` and `PENWIDTH` just like `DRAW`.
-- `TRECTANGLE/TTRIANGLE/TQUAD` use an RGB graphics string, typically loaded with `BLOAD "img.png",T$` or captured with `SPRITE$`.
-- Every form accepts an optional final transparent color `t`, resolved exactly as in `SPRITE`: a palette index, packed RGB value, color name, or RGB string. Omit `t` for an opaque texture; `t=0` makes black transparent. For example, `TRECTANGLE T$,20,20,180,140,6` uses magenta as the transparent color, while `TRECTANGLE T$,20,20,180,140,0,0,64,64,6` also supplies UV coordinates.
-- Transparency compares the sampled original RGB texel before any vertex RGB modulation. Matching texels leave both the destination color and `D` untouched, so farther geometry can show through even if drawn afterwards. These texture commands do not register sprite collision identities.
+- In 2D, `TRECTANGLE`, `TTRIANGLE` and `TQUAD` accept RGB images from `BLOAD` or `SPRITE$` and RGBA images from `BLOAD "img.png",T$ AS RGBA`. Alpha 0 leaves the background visible, 255 covers it and intermediate values blend the two colors. The forms of `TTRIANGLE` and `TQUAD` with a depth array `D` require RGB. `TMESH` uses a binary mask for RGBA (see below).
+- Repeated draws from a variable or a cell such as `Pic$(I)` can reuse the decoded pixels. Changing that cell invalidates its cached copy. See `samples/g-falling-letters.bas` for one image per letter.
+- The optional transparent color `t` accepts the same values as `SPRITE`, including a palette index, packed RGB value, color name or RGB string. Omit `t` to use the image as stored. With `t=0`, black becomes transparent. For example, `TRECTANGLE T$,20,20,180,140,6` makes magenta transparent. `TRECTANGLE T$,20,20,180,140,0,0,64,64,6` also supplies UV coordinates.
+- The key is compared with the original RGB before lighting. For RGB textures a match leaves the destination and depth unchanged, so farther geometry can show through. For 2D RGBA textures a match sets the source pixel's alpha to zero before filtering. Texture commands do not register sprite collisions.
 - In `TRECTANGLE`, `(u0,v0)` is assigned to `(x0,y0)` and `(u1,v1)` to `(x1,y1)`; the other two corners use `(u1,v0)` and `(u0,v1)`.
 - In the original `TTRIANGLE/TQUAD` forms without a depth array, each vertex pairs a screen position `(x,y)` with a texture position `(u,v)`. The renderer linearly interpolates `u,v` inside each triangle, so scaling, rotation, mirroring, and shearing are inferred from those vertex correspondences.
 - `SCALE` affects only the screen coordinates `x,y`. The `u,v` coordinates remain texture texels and are not scaled by the user coordinate system.
 - Texture coordinates wrap automatically. `u=0,v=0` is the lower-left texel; `u=width,v=height` reaches one complete tile.
 - If `TRECTANGLE` omits UV coordinates, it maps exactly one full texture tile over the rectangle.
-- All texture forms use nearest-texel sampling (`floor(u),floor(v)`), without bilinear filtering. The original `TTRIANGLE/TQUAD` forms retain affine texture mapping for fast 2D effects and mesh-based approximations. The forms with `D` add depth testing and perspective correction (below).
+- By default all texture forms use the nearest texel of the original image (`floor(u),floor(v)`). The original `TTRIANGLE/TQUAD` forms retain affine texture mapping for fast 2D effects and mesh-based approximations. The forms with `D` add depth testing and perspective correction (below).
+- `SCREEN BILINEAR ON` interpolates the four neighboring texels of `TRECTANGLE`, `TTRIANGLE`, `TQUAD` and `TMESH`, even across a repeating texture boundary. The first texel center is at `(0.5,0.5)`. This is especially useful for magnification and rotation.
+- `SCREEN MIPMAP ON` enables progressively smaller prefiltered copies of these textures. The renderer selects one level according to the reduction, once per affine triangle or locally in perspective forms with depth. With `SCREEN BILINEAR OFF` it takes the nearest texel from that level. With `ON` it interpolates within that level.
+- Preparing the levels costs time on first use. A square power-of-two image needs about one third more decoded pixel storage. Keep the texture in a variable or a cell such as `Pic$(I)` to reuse the levels. Replacing the image or changing the transparent color may require rebuilding them.
+- Both filters treat the whole texture as one image. If it contains several pictures side by side, a color from one can appear along the edge of another. Use separate textures or turn both filters off when drawing that image to keep the pictures independent.
+- RGB color keys and the `TMESH` mask use the original texel to decide where the holes are. For 2D RGBA, both filters average opacity and weight each color by its alpha. Fully transparent pixels contribute no color, so the edges stay clean against a different background. Lighting or 2D `ALPHA` is applied after filtering. The filters leave `SPRITE`, `MAT PLOT` and window scaling unchanged.
+
+Run this example from `samples`. The four corners of `TQUAD` rotate and shrink the fairy. In `samples/g-texture-rgba.bas`, press SPACE to pause, A to compare RGB and RGBA, B to toggle bilinear filtering and M to toggle mipmapping.
+
+```basic
+10 MODE 640 : SCREEN : PAPER RGB(18,30,72) : CLG OFFSCREEN
+20 BLOAD "assets/fairy-layers-rgba.png",F$ AS RGBA
+30 W=IMGWIDTH(F$) : H=IMGHEIGHT(F$)
+40 SCREEN BILINEAR ON : SCREEN MIPMAP ON
+50 TQUAD F$,160,190,0,0,370,80,W,0,480,290,W,H,270,400,0,H
+60 FRAME : PAUSE 5 : SCREEN CLOSE : END
+```
 
 2D opacity with ALPHA
 
 `FRECTANGLE`, the 2D form of `FTRIANGLE`, `FCIRCLE`, `FCIRCLER`, `TRECTANGLE`, and the affine forms of `TTRIANGLE/TQUAD` accept an optional final `ALPHA a` clause. `SPRITE` and `SPRITE MOVE` use the same clause (6.7). It belongs to that single drawing call; it does not change a global graphics setting. `ALPHA` is a reserved word, like `TO` and `STEP`; use a different variable name, such as `OPACITY`.
 
-- `a` is a numeric expression evaluated once, and must be finite and between 0 and 1 inclusive. Omitting the clause means 1 (opaque); 0 leaves destination colors unchanged. Invalid opacity produces an error before drawing.
-- Each RGB channel is rounded from `a*source+(1-a)*destination`. A texture's transparent color creates holes. For RGBA sprites, the effective `a` is the pixel's alpha divided by 255 and multiplied by the call's opacity (see 6.7).
+- `a` is a numeric expression evaluated once. Its value must be finite and between 0 and 1 inclusive. The default is 1, which preserves the original opacity. A value of 0 leaves destination colors unchanged. Invalid opacity produces an error before drawing.
+- Each RGB channel is rounded from `a*source+(1-a)*destination`. For 2D RGBA textures and RGBA sprites (6.7), the effective opacity is `(pixel alpha / 255) * a`. For example, `ALPHA .5` draws a fully opaque body at 50% opacity and wings with 70% opacity at 35%.
 - Draw the background first, then objects and overlays in their desired 2D order. Rebuild or restore the scene each frame when fading or moving a translucent object: blending repeatedly onto the previous frame accumulates color.
 - The filled primitives blend each covered pixel once, including the shared diagonal of an affine `TQUAD`. They retain their clipping, coordinate, and graphics cursor rules. Opacity does not alter `INK`.
 - This clause is limited to the listed 2D commands. The depth-buffer forms of `FTRIANGLE` and `TTRIANGLE/TQUAD`, `GTRIANGLE` and `GLINE` do not accept `ALPHA`, including `ALPHA 1`. Outlines, `PLOT`, `DRAW`, `FILL`, text, and `CLG` do not accept it either.
@@ -1106,11 +1184,12 @@ FTRIANGLE with a single color and depth
 
 GLINE with Gouraud color and depth
 
-`GLINE` draws an opaque line one physical pixel wide. It interpolates inverse depth `q` along the segment and RGB with perspective correction. The line, triangles and meshes can hide each other when they share the depth array `D`.
+By default, `GLINE` draws an opaque line one physical pixel wide. It interpolates inverse depth `q` along the segment and RGB with perspective correction. The line, triangles and meshes can hide each other when they share the depth array `D`.
 
 - For projected endpoints use `x,y,q,r,g,b`. The `GTRIANGLE` depth rules apply. If either `q<=0`, the segment is skipped. The cursor moves to the supplied second endpoint even in this case.
 - With `SCENE` use `x,y,z,r,g,b` in model coordinates. `MESHPOSE` and `MESHCAMERA` transform, clip and project the line. The endpoint colors are independent of lighting. The cursor moves to the projected second endpoint after depth clipping. A line entirely outside the camera's depth range leaves the cursor unchanged.
 - Coordinates respect `ORIGIN` and `SCALE`, and the active viewport clips color and depth writes. `GLINE` ignores `MASK` and `PENWIDTH`.
+- With `SCREEN ANTIALIAS ON`, each covered pixel that wins the depth test blends the stroke with the background and updates depth and any active object ID. Draw the background first so it shows through the smoothed edges.
 - `INK` is preserved. The array and finite numeric arguments are validated before drawing or moving the cursor.
 
 In this example, the segment passes behind the left half of the triangle and in front of the right half.
@@ -1137,6 +1216,16 @@ Without the optional final transparent color, the affine forms take 13 arguments
 
 `samples/3d-cube-tquad.bas` reads its eight vertices and six face connections from `DATA`. It uses `q=1/Z3` after projection and clears the depth buffer each frame. Press T to switch between `TMESH` and six `TQUAD` calls, and C to toggle the 60 FPS cap.
 
+In `samples/3d-cube-bilinear.bas`, the two cubes rotate together and only one uses `SCREEN BILINEAR ON`. The image between them shows the selected texture at its actual size. Both cubes start with the 64 × 64 texture. Press T to switch between 64 × 64 and 32 × 32 without changing the viewing angle. The program creates the 32 × 32 texture once using `TRECTANGLE` with `SCREEN MIPMAP ON`. Mipmapping stays off while the cubes are drawn.
+
+Press 0 to pause rotation and view the 256 × 256 faces head-on. Press R to try a copy enlarged in advance without filtering. In this copy, each source texel fills a solid block of 4 × 4 pixels at the default resolution or 8 × 8 pixels with the 32 × 32 texture. You can still press T to switch resolutions. F swaps sides and Space pauses or resumes rotation.
+
+In `samples/3d-mipmap.bas`, line 110 enables bilinear filtering on both sides with `SCREEN BILINEAR ON`. The loop draws the same floor with one `TQUAD` call per side (line 260). Only the `SCREEN MIPMAP` setting changes between the two sides (line 240). Inverse depth ranges from `q=1` at the near edge to `q=1/8` at the far edge.
+
+Look at the nearest tiles first. You can see the same fine dots on both sides. In the distance, each screen pixel covers far more than the four texels that the bilinear filter blends. With `MIPMAP` off, ripples seem to move across the tiles. With `MIPMAP` on, the filter uses a smaller copy of the texture that already holds the average color of each group of texels. This reduces shimmer in the distance while preserving detail in the foreground.
+
+Press Space to pause. Keep your eye on one tile and press F to swap sides and see it with and without `MIPMAP`. Press Space again to resume or Esc to exit.
+
 `samples/g-tunnel-tquad.bas` uses two boundary rings and 48 native perspective-correct `TQUAD` walls, with inverse depth proportional to each ring's projected radius. This removes subdivisions along the tunnel's depth; angular segments remain necessary to represent its cylindrical shape. Its cylinder mapping replaces the former logarithmic radial UV mapping.
 
 `samples/3d-cube-textured-light.bas` starts with a paused textured cube and a nearby point light with strong distance attenuation and low ambient light. Move the mouse to compare the four vertex brightness values shown on the most visible face; F switches to broad lighting and V toggles these markers. SPACE resumes or pauses rotation. Press 1 for unmodulated perspective textures, 2 for lighting, T to switch between native quads and pairs of triangles, G for the Gouraud fin sharing the depth buffer, M to animate the light, C to toggle the frame-rate cap, and ESC to exit. It builds on `3d-cube-tquad.bas` and `3d-cube-light.bas`.
@@ -1144,6 +1233,8 @@ Without the optional final transparent color, the affine forms take 13 arguments
 `samples/g-texture-transparent.bas` builds one magenta-backed grille with `SPRITE$` for a compact 2D comparison over a checkerboard. Four columns show `TRECTANGLE` with automatic UVs, `TRECTANGLE` with explicit repeating UVs, `TTRIANGLE`, and `TQUAD`. Two rows compare opaque calls with calls that add final color `6` (magenta), revealing the background through the grille. ESC exits. Continue with `samples/3d-cube-transparent.bas` for perspective textures and shared depth.
 
 `samples/game-dungeon.bas` draws the maze with `TMESH ... SCENE`. It starts in LIVE with up to four shadow maps, each at 25% of the screen width and height. The lights move with the flames, so the game rebuilds the active maps every frame. Press L to cycle through FLAT (uniform lighting), COLOR (flickering torches and a lantern that moves with you), SHADOWS (cached shadow maps) and back to LIVE. Press Q to change the map scale (100%, 75%, 50% or 25%).
+
+In Dungeon, press 1 to toggle bilinear filtering and 2 to toggle mipmapping. Both start off and can be combined. Try the first close to a wall and the second while walking down a long corridor. Press F to compare frame rates with VSYNC off.
 
 In LIVE and SHADOWS, visible torches have priority when the game assigns `MESHSHADOW` maps. It checks the camera's field of view and traces a line to each nearby flame to see if a wall or the closed gate blocks it. An off-screen torch can still cast a shadow if a map is available. When one torch gives up its map to another, the game fades out the old shadow and gradually fades in the new one. The `FNShadowBlend` function and the `updateShadow` procedure control this transition (BLEND).
 
@@ -1474,6 +1565,7 @@ Example
 + BSAVE "img.png"[,gscr$]       Screen or variable -> PNG
 + BLOAD "img.png"[,gscr$]       PNG -> screen or variable
 + BLOAD "img.png",gscr$ AS RGBA   PNG -> variable with per-pixel alpha
++ IMGWIDTH(gscr$) | IMGHEIGHT(gscr$)    Image width and height in pixels
 + clip$ = CROP$(gscr$,x,y,w,h)    Extracts an image rectangle as a graphics string
 
 Quick notes
@@ -1482,6 +1574,7 @@ Quick notes
 - Example: `SCREEN gscr$ : LOCATE 2,2 : GPRINT "STATUS" : FRAME 30` presents the restored image and its overlay together.
 - `BSAVE "img.png",gscr$` uses the dimensions encoded in the graphics string; `BLOAD "img.png",gscr$` loads the PNG into the string with the PNG's own dimensions. These forms do not modify the main screen.
 - `BLOAD "img.png",gscr$ AS RGBA` stores four 8-bit channels per pixel. PNG transparency can come from an alpha channel or from the image's transparency information, such as a transparent palette entry. Opaque pixels have alpha 255. `AS RGBA` requires a string destination. `BSAVE "img.png",gscr$` writes an RGBA PNG when given an RGBA string. `BSAVE "img.png"` saves the composed screen as RGB.
+- `IMGWIDTH(gscr$)` and `IMGHEIGHT(gscr$)` measure an RGB or RGBA image in pixels independently of `WIDTH`, `HEIGHT`, `ORIGIN` and `SCALE`. They accept expressions such as `IMGWIDTH(Tile$(I))` or `IMGHEIGHT(CROP$(Sheet$,0,0,16,24))`. A malformed graphics string raises `Invalid value`. See the `MAT PLOT` example in 6.2.
 - `CROP$(gscr$,x,y,w,h)` accepts an RGB or RGBA graphics string and returns a new string of the same format. Coordinates are image pixels with `(0,0)` at the upper-left corner, independently of `MODE`, `ORIGIN`, or `SCALE`. Use nonnegative integer coordinates and positive integer sizes. The rectangle must fit entirely inside the image. Invalid coordinates or sizes give `Invalid argument`, and a malformed graphics string gives `Invalid value`.
 - `BLOAD "img.png"` and `SCREEN gscr$` require the image/string dimensions to match the active `MODE` exactly; otherwise they report `Invalid value` without changing the screen.
 - PNG filenames are string expressions, such as `"img.png"`, `P$` or `P$+".png"`. Quotes delimit string literals; the resulting filename must have the `.png` extension.
@@ -1514,7 +1607,7 @@ This intentionally alternates images as quickly as possible and reports the meas
                                 Evaluates collisions for that sprite at `(x,y)` without drawing it or modifying the internal map.
 + SPRITE DEL id                 Removes `id` from the internal sprite-sprite collision map.
 + SPRITE MOVE id,x,y[,t] [ALPHA a]        Redraws the last sprite associated with `id` at `(x,y)`.
-                                If `t` is omitted, it reuses the transparency saved in the last `SPRITE ... ,id`.
+                                If you omit `t`, the sprite keeps its current color key. A new `t` also applies to later moves.
 + gscr$ = SPRITE$(x1,y1,x2,y2)  Captures the logical region defined by the two points and returns the sprite string.
 + COLMODE n                     Enables collision detection in `SPRITE`: 0=off, 1=color, 2=sprite, 3=both.
 + COLCOLOR [c]                  In color collision: without `c`, detects any color different from `PAPER`; with `c`, only that color.
@@ -1565,7 +1658,7 @@ Recommended patterns (clarity vs performance)
   * Resolve the physical response in BASIC (separation, bounces, masses, priorities).
   * Draw at the end with `SPRITE`/`SPRITE MOVE`, usually in `COLMODE 0`.
   * Advantage: full control over the physics; it is usually the right option if you want "ball-like" bounces or interaction among many moving bodies.
-- `SPRITE MOVE id,...` is the recommended option for frame-by-frame animation: it reuses the sprite already registered for that `id`.
+- Use `SPRITE MOVE id,...` to animate the same image. It reuses the pixels decoded when you registered the sprite. Changing the source variable or array element leaves that sprite intact. To switch frames, draw `SPRITE` again with the same `id` and the new image.
 - `SPRITE DEL id` is meant for entity creation/removal (disappearances, destruction), not as a bulk operation every frame.
 
 Mental model of the collision engine (the "why")
@@ -2250,12 +2343,14 @@ Notes on the `FILES` / `CAT` pattern
 - The pattern applies only to files.
 
 Notes on `CD`
-- The virtual root is the process's working directory at interpreter startup, which may differ from the executable or script directory.
+- By default, the virtual root (`/`) is the working directory from which you start AVL BASIC. It may differ from the directory containing the executable.
+- If the program you specify on the command line is outside that tree, its directory becomes the virtual root for that run only. You can use an absolute or relative path. The root stays the same across `CHAIN` calls.
+- For example, if you run `avl-basic ../demo/main.bas` from `bin`, both `BLOAD "image.png", A$` and `BLOAD "/image.png", A$` read `demo/image.png`. If you run `avl-basic samples/main.bas`, the root remains `bin`, even if `samples` links to another directory.
 - `CD ".."` moves up one level in the virtual tree; at the root it stays there.
 - `CD "/"` returns to the virtual root.
 - Explicit directory aliases (symlinks or junctions) below the virtual root are followed, including physically external targets. `..` follows the virtual tree rather than a linked target's physical parent.
 - The virtual tree helps prevent accidental path mistakes. It is not a security sandbox; file access still depends on operating-system user permissions.
-- Paths starting with `/` are interpreted from the virtual root; the rest are interpreted from the current virtual directory.
+- Paths starting with `/` start at the virtual root. Relative paths start in the current virtual directory in immediate mode and in the program directory during execution (see section 9.4).
 - `CD` only changes the current virtual directory visible to the user. `LOAD`, `RUN` and `CHAIN` do not perform any implicit `CD`.
 - In this repository, the included examples are under `samples/`, and their supporting PNG files are under `samples/assets/`.
 
@@ -2281,8 +2376,8 @@ Notes
 - If the name has no extension, the interpreter adds `.bas`. `LOAD` also accepts an explicit `.bak` extension to recover a program backup.
 - `SAVE` requires a program in memory. When overwriting a changed program, it keeps the previous version as a single `.bak` file in the same directory and replaces the `.bas` with the completed new file in one operation. For example, saving a changed `juego.bas` creates or replaces `juego.bak`. Saving identical content preserves the existing backup.
 - To recover a backup, use `LOAD "juego.bak"`, inspect it with `LIST` or `EDIT`, and use `SAVE "juego-recovered.bas"` to save it under a new name.
-- Program paths use the logical virtual tree described in section 9.3: `..` is clamped at its root, and absolute host paths and UNC paths are rejected. Data-file OPEN instead reports error 26 when `..` attempts to go above the virtual root (section 5.2).
-- When you load a program with `LOAD`, `RUN "file"` or `CHAIN`, AVL BASIC remembers that file's directory as the "program directory".
+- Within BASIC, program paths follow the virtual tree described in section 9.3. `..` stops at its root. Drive-qualified paths and UNC paths are rejected. `OPEN` raises error 26 if `..` attempts to go above the virtual root (section 5.2).
+- When you run a file from the command line or load it with `LOAD`, `RUN "file"` or `CHAIN`, AVL BASIC remembers its directory as the "program directory".
 - That program directory is used only to resolve relative paths used from inside the program, for example in `BLOAD/BSAVE` and in `CHAIN/MERGE` executed by the program itself. It does not modify the current `CD`.
 - `MERGE` and `CHAIN MERGE` do not change the already associated program directory.
 - If the current program does not come from a file loaded from disk, relative paths used inside the program are resolved from the current virtual directory.
@@ -2381,6 +2476,7 @@ Color & screen
 + RGB(n|r,g,b|"r,g,b"|"tkcolor")  Returns a numeric RGB color
 + RGB$(n|r,g,b|"r,g,b"|"tkcolor")  Returns a color as an `"r,g,b"` string
 + WIDTH | HEIGHT  Graphics canvas width and height in pixels
++ IMGWIDTH(gscr$) | IMGHEIGHT(gscr$)  Width and height of an RGB or RGBA image in pixels (see 6.6)
 + XMIN | XMAX | YMIN | YMAX | BORDER  Current scale parameters
 + XPOS | YPOS | HPOS | VPOS  Graphics and text cursor coordinates
 + TEST(x,y)  Returns the pixel color at coordinates `(x,y)`

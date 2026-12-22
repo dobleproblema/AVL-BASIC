@@ -103,11 +103,13 @@ fn rgba_sprites_apply_source_and_uniform_alpha_but_keep_the_source_collision_mas
             .unwrap();
         assert_eq!(graphics.hitid(), owner);
     }
-    let occupied = graphics.sprites[&1].pixels.clone();
+    let occupied = graphics.sprites[&1].footprint.clone();
+    let owners = graphics.owner.clone();
     graphics
         .draw_sprite(sprite, 10.0, 10.0, Some(6), Some(1), true)
         .unwrap();
-    assert_eq!(graphics.sprites[&1].pixels, occupied);
+    assert_eq!(graphics.sprites[&1].footprint, occupied);
+    assert_eq!(graphics.owner, owners);
 
     graphics.sprite_move(1, 20.0, 10.0, None).unwrap();
     assert_eq!(graphics.test(21.0, 10.0), 0x004000);

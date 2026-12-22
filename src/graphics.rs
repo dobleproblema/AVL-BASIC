@@ -3,10 +3,25 @@ use crate::fonts::{FontKind, font_dimensions, glyph_chars, glyph_rows};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+mod antialias;
+#[cfg(test)]
+mod antialias_tests;
+mod bilinear;
+mod circle_outline;
+mod circle_stroke;
+mod graph_stroke;
+pub(crate) use graph_stroke::GraphStroke;
 #[path = "graphics/gscr.rs"]
 mod gscr;
 mod light_map;
+mod mat_plot;
+mod mipmap;
+mod rgba_texture;
+mod texture_filter;
+#[cfg(test)]
+mod texture_filter_tests;
 pub(crate) use light_map::{shadow_region, LightMap, LightView};
+use texture_filter::Sampler;
 mod bands;
 pub(crate) use bands::prepare_lighting;
 mod receivers;
@@ -44,8 +59,12 @@ pub struct Graphics {
     font: FontKind,
     text_transparent: bool,
     ldir: f64,
-    pen_width: i32,
+    // PENWIDTH accepts 1, 2 or 4. A byte leaves room for the three
+    // switches without enlarging the interpreter's graphics state.
+    pen_width: u8,
     mask: u8,
+    pub(crate) antialias: bool,
+    pub(crate) filters: TextureFilters,
     scale: Option<Scale>,
     cross_at_x: Option<f64>,
     cross_at_y: Option<f64>,
@@ -74,13 +93,104 @@ struct Scale {
     border: i32,
 }
 
+// The BASIC value and any number of sprite IDs can share this immutable
+// snapshot. Replacing the value must not change an already registered sprite.
+#[derive(Debug, Clone)]
+pub(crate) struct SpriteImage(std::sync::Arc<SpritePixels>);
+
+#[derive(Debug)]
+struct SpritePixels {
+    width: usize,
+    height: usize,
+    rgba: bool,
+    data: Vec<u32>,
+    // Source alpha is immutable. A MOVE may choose another color key.
+    spans: Vec<std::ops::Range<u32>>,
+}
+
+impl SpriteImage {
+    pub(crate) fn decode(source: &str) -> BasicResult<Self> {
+        let image = Image::parse(source)?;
+        let data = image.pixels()?;
+        let rgba = image.encoding == Encoding::Rgba;
+        // Don't spend more than an eighth of the image size on row bounds.
+        let spans = if rgba && image.width >= 16 {
+            data.chunks_exact(image.width)
+                .map(|row| {
+                    let visible = |p: &u32| *p as u8 != 0;
+                    match row.iter().position(visible) {
+                        None => 0..0,
+                        Some(left) => {
+                            left as u32..row.iter().rposition(visible).unwrap() as u32 + 1
+                        }
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Ok(Self(std::sync::Arc::new(SpritePixels {
+            width: image.width,
+            height: image.height,
+            rgba,
+            data,
+            spans,
+        })))
+    }
+
+    pub(crate) fn storage_bytes(&self) -> usize {
+        self.0.data.capacity() * std::mem::size_of::<u32>()
+            + self.0.spans.capacity() * std::mem::size_of::<std::ops::Range<u32>>()
+    }
+}
+
 #[derive(Debug, Clone)]
 struct SpriteMemory {
-    data: String,
+    image: SpriteImage,
     transparent: Option<u32>,
     alpha: f64,
-    // Canvas positions claimed by this sprite on its last draw.
-    pixels: Vec<usize>,
+    footprint: SpriteFootprint,
+}
+
+// The owner map already records holes and overlaps. An ID can only own
+// pixels inside the clipped rectangle of its last draw.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct SpriteFootprint {
+    column: usize,
+    row: usize,
+    width: usize,
+    height: usize,
+    canvas: usize,
+}
+
+impl SpriteFootprint {
+    // Source offset, canvas offset and count for each potentially visible row.
+    fn rows<'a>(
+        &'a self,
+        image: &'a SpritePixels,
+        stride: usize,
+    ) -> impl Iterator<Item = (usize, usize, usize)> + 'a {
+        (0..self.height).filter_map(move |i| {
+            let y = self.row + i;
+            let mut first = self.column;
+            let mut end = first + self.width;
+            if let Some(span) = image.spans.get(y) {
+                first = first.max(span.start as usize);
+                end = end.min(span.end as usize);
+                if first >= end {
+                    return None;
+                }
+            }
+            let start = self.canvas + i * stride + (first - self.column);
+            Some((y * image.width + first, start, end - first))
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct TextureFilters {
+    pub(crate) bilinear: bool,
+    pub(crate) mipmap: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +198,17 @@ pub struct Texture {
     width: usize,
     height: usize,
     pixels: Vec<u32>,
+    mipmaps: mipmap::MipCache,
+}
+
+// Keep the immutable pixel view separate from the lazily updated cache.
+#[derive(Clone, Copy)]
+struct Texels<'a> {
+    width: usize,
+    height: usize,
+    pixels: &'a [u32],
+    limits: [f64; 2],
+    masks: [usize; 2],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -159,9 +280,38 @@ struct DepthLinePixel {
     y: usize,
     q: f64,
     rgb: u32,
+    coverage: u32,
 }
 
 impl Texture {
+    pub(crate) fn decode_image(screen: &str) -> BasicResult<(Self, bool)> {
+        let image = Image::parse(screen)?;
+        if image.width == 0 || image.height == 0 {
+            return Err(BasicError::new(ErrorCode::InvalidValue));
+        }
+        let mut pixels = image.pixels()?;
+        let rgba = image.encoding == Encoding::Rgba;
+        if rgba {
+            for pixel in &mut pixels {
+                // Store alpha in the high byte, with RGB in its usual place.
+                *pixel = pixel.rotate_right(8);
+            }
+        }
+        Ok((
+            Self {
+                width: image.width,
+                height: image.height,
+                pixels,
+                mipmaps: Default::default(),
+            },
+            rgba,
+        ))
+    }
+
+    pub(crate) fn storage_bytes(&self) -> usize {
+        self.pixels.capacity() * std::mem::size_of::<u32>()
+    }
+
     pub fn from_gscr(screen: &str) -> BasicResult<Self> {
         let (width, height, pixels) = parse_gscr(screen)?;
         if width == 0 || height == 0 {
@@ -171,42 +321,69 @@ impl Texture {
             width,
             height,
             pixels,
+            mipmaps: Default::default(),
         })
     }
 
     #[inline]
+    fn texels(&self) -> Texels<'_> {
+        Texels::new(self.width, self.height, &self.pixels)
+    }
+
+    #[cfg(test)]
     fn sample_wrapped(&self, u: f64, v: f64) -> u32 {
-        if u >= 0.0 && u < self.width as f64 && v >= 0.0 && v < self.height as f64 {
-            // A nonempty Vec<u32> occupies at most isize::MAX bytes, so each
-            // valid texture dimension is within the signed integer range.
-            // SAFETY: the range checks above reject negative and nonfinite UVs.
-            let col = unsafe { u.to_int_unchecked::<isize>() } as usize;
-            let logical_row = unsafe { v.to_int_unchecked::<isize>() } as usize;
-            let row = self.height - 1 - logical_row;
-            return self.pixels[row * self.width + col];
-        }
-        let col = Self::wrapped_coordinate(u, self.width);
-        let logical_row = Self::wrapped_coordinate(v, self.height);
-        let row = self.height - 1 - logical_row;
-        self.pixels[row * self.width + col]
+        self.texels().sample_wrapped(u, v)
     }
 
     #[inline]
     fn wrapped_coordinate(value: f64, size: usize) -> usize {
-        // For positive repeating coordinates, truncation is already floor.
-        if size.is_power_of_two() && value >= 0.0 && value < -(i64::MIN as f64) {
-            // SAFETY: both comparisons exclude nonfinite values and bound the
-            // truncated coordinate to the nonnegative half of the i64 range.
-            let whole = unsafe { value.to_int_unchecked::<i64>() };
-            return (whole as usize) & (size - 1);
-        }
-        let whole = value.floor();
-        // Repeating power-of-two textures wrap exactly with an integer mask.
-        if size.is_power_of_two() && whole >= i64::MIN as f64 && whole < -(i64::MIN as f64) {
-            (whole as i64 as usize) & (size - 1)
+        // For normal UVs, reduce the integer part without a floating
+        // remainder. Keep the original operation at extreme magnitudes.
+        if value.abs() < (1u64 << 52) as f64 {
+            bilinear::wrap(bilinear::floor(value), size)
         } else {
-            whole.rem_euclid(size as f64) as usize
+            value.floor().rem_euclid(size as f64) as usize
         }
+    }
+}
+
+impl<'a> Texels<'a> {
+    #[inline]
+    fn new(width: usize, height: usize, pixels: &'a [u32]) -> Self {
+        // For each power-of-two axis a mask wraps every nonnegative i64.
+        // On other axes take the first tile directly and wrap outside it.
+        let axis = |size: usize| {
+            if size.is_power_of_two() {
+                (-(i64::MIN as f64), size - 1)
+            } else {
+                (size as f64, usize::MAX)
+            }
+        };
+        let (u, x) = axis(width);
+        let (v, y) = axis(height);
+        Self {
+            width,
+            height,
+            pixels,
+            limits: [u, v],
+            masks: [x, y],
+        }
+    }
+
+    #[inline(always)]
+    fn sample_wrapped(&self, u: f64, v: f64) -> u32 {
+        if u >= 0.0 && u < self.limits[0] && v >= 0.0 && v < self.limits[1] {
+            // SAFETY: both bounds are at most 2^63. The comparisons exclude
+            // nonfinite values, negatives and values outside the i64 range.
+            let col = unsafe { u.to_int_unchecked::<i64>() } as usize & self.masks[0];
+            let logical_row = unsafe { v.to_int_unchecked::<i64>() } as usize & self.masks[1];
+            let row = self.height - 1 - logical_row;
+            return self.pixels[row * self.width + col];
+        }
+        let col = Texture::wrapped_coordinate(u, self.width);
+        let logical_row = Texture::wrapped_coordinate(v, self.height);
+        let row = self.height - 1 - logical_row;
+        self.pixels[row * self.width + col]
     }
 }
 
@@ -260,6 +437,8 @@ impl Graphics {
             ldir: 0.0,
             pen_width: 1,
             mask: 255,
+            antialias: false,
+            filters: TextureFilters::default(),
             scale: None,
             cross_at_x: None,
             cross_at_y: None,
@@ -314,11 +493,7 @@ impl Graphics {
         self.y_axis_label_bboxes.clear();
         self.collision_mode = 0;
         self.collision_color = None;
-        self.hit = false;
-        self.hit_color = false;
-        self.hit_sprite = false;
-        self.hit_color_rgb = 0;
-        self.hit_id = 0;
+        self.reset_sprite_hits();
         self.owner.fill(0);
         self.reset_mesh_effects();
         self.sprites.clear();
@@ -362,7 +537,10 @@ impl Graphics {
         let font = self.font;
         let ldir = self.ldir;
         let scale = self.scale;
+        let (antialias, filters) = (self.antialias, self.filters);
         *self = Self::new_canvas(new_width, new_height);
+        self.antialias = antialias;
+        self.filters = filters;
         self.current_color = current_color;
         self.background_color = background_color;
         self.font = font;
@@ -394,11 +572,7 @@ impl Graphics {
                 self.mesh_effects.clear_ids(start..end);
             }
         }
-        self.hit = false;
-        self.hit_color = false;
-        self.hit_sprite = false;
-        self.hit_color_rgb = 0;
-        self.hit_id = 0;
+        self.reset_sprite_hits();
         self.move_to(0.0, 0.0);
         self.locate(0, 0);
     }
@@ -425,7 +599,7 @@ impl Graphics {
         if !matches!(width, 1 | 2 | 4) {
             return Err(BasicError::new(ErrorCode::InvalidArgument));
         }
-        self.pen_width = width;
+        self.pen_width = width as u8;
         Ok(())
     }
 
@@ -893,14 +1067,14 @@ impl Graphics {
         let color = color
             .map(resolve_color_number)
             .unwrap_or(self.current_color);
-        let ax = x1.round() as i32 + self.origin_x;
-        let ay = self.height as i32 - 1 - (y1.round() as i32 + self.origin_y);
+        let ax = round_unscaled_canvas_coord(x1) + self.origin_x;
+        let ay = self.height as i32 - 1 - (round_unscaled_canvas_coord(y1) + self.origin_y);
         let (bx, by) = if x1 == x2 && y1 == y2 {
             (ax, ay)
         } else {
             (
-                x2.round() as i32 + self.origin_x,
-                self.height as i32 - 1 - (y2.round() as i32 + self.origin_y),
+                round_unscaled_canvas_coord(x2) + self.origin_x,
+                self.height as i32 - 1 - (round_unscaled_canvas_coord(y2) + self.origin_y),
             )
         };
         self.buffer_dirty = true;
@@ -975,16 +1149,21 @@ impl Graphics {
         let points = [self.user_to_canvas(x0, y0), self.user_to_canvas(x1, y1)];
         // Exact integer edge products let the rectangle share the original
         // two-triangle UV arithmetic, while visiting each pixel only once.
+        let bounds = [u0, v0, u1, v1];
+        let key = transparent.map(resolve_color_number);
+        let point = !self.filters.active() || self.filters.unfiltered_rect(points, bounds);
         if points
             .iter()
             .all(|&(x, y)| x.unsigned_abs() <= 1 << 20 && y.unsigned_abs() <= 1 << 20)
+            && (point || self.draw_filtered_rect::<false>(texture, points, bounds, key, 1.0))
         {
             self.buffer_dirty = true;
-            match transparent.map(resolve_color_number) {
-                Some(key) => {
-                    self.textured_rect_canvas::<true>(texture, points, (u0, v0, u1, v1), key)
+            if point {
+                let uv = (u0, v0, u1, v1);
+                match key {
+                    Some(key) => self.textured_rect_canvas::<true>(texture, points, uv, key),
+                    None => self.textured_rect_canvas::<false>(texture, points, uv, 0),
                 }
-                None => self.textured_rect_canvas::<false>(texture, points, (u0, v0, u1, v1), 0),
             }
             self.cursor_x = points[0].0;
             self.cursor_y = self.canvas_y_to_logical(points[1].1);
@@ -1181,9 +1360,23 @@ impl Graphics {
                 v: v2,
             },
         ];
-        match transparent.map(resolve_color_number) {
-            Some(key) => self.textured_triangle_canvas::<true>(texture, vertices, key),
-            None => self.textured_triangle_canvas::<false>(texture, vertices, 0),
+        let key = transparent.map(resolve_color_number);
+        if let Some(filtered) = self.filters.affine(texture, key, vertices) {
+            if key.is_some() {
+                if let Some(plane) = filtered.keyed_bilinear() {
+                    self.textured_triangle_canvas::<true>(&plane, vertices, Texture::HOLE);
+                } else {
+                    self.textured_triangle_canvas::<true>(&filtered, vertices, Texture::HOLE);
+                }
+            } else if self.filters.bilinear {
+                self.textured_triangle_canvas::<false>(&filtered.opaque::<true>(), vertices, 0);
+            } else {
+                self.textured_triangle_canvas::<false>(&filtered.opaque::<false>(), vertices, 0);
+            }
+        } else if let Some(key) = key {
+            self.textured_triangle_canvas::<true>(&texture.texels(), vertices, key);
+        } else {
+            self.textured_triangle_canvas::<false>(&texture.texels(), vertices, 0);
         }
         self.cursor_x = p2.0;
         self.cursor_y = self.canvas_y_to_logical(p2.1);
@@ -1303,7 +1496,12 @@ impl Graphics {
         self.validate_depth_buffer(depth, depth_width, depth_height)?;
         let polygon = self.prepare_perspective_textured_polygon(vertices, triangles)?;
         let transparent = transparent.map(resolve_color_number);
-        self.draw_texture_batch(texture, polygon.triangles.iter().flatten(), transparent, depth);
+        self.draw_texture_batch(
+            texture,
+            polygon.triangles.iter().flatten(),
+            transparent,
+            depth,
+        );
         self.move_depth_primitive_cursor(polygon.endpoint);
         Ok(())
     }
@@ -1355,6 +1553,24 @@ impl Graphics {
     fn draw_texture_batch<'a>(
         &mut self,
         texture: &Texture,
+        triangles: impl Iterator<Item = &'a PreparedPerspectiveTextureTriangle> + Clone + Sync,
+        key: Option<u32>,
+        depth: &mut [f64],
+    ) {
+        if self.filters.active() {
+            if triangles.clone().next().is_none() {
+                return;
+            }
+            let filtered = self.filters.perspective(texture, key);
+            self.draw_sampled_batch(&filtered, triangles, Some(Texture::HOLE), depth);
+        } else {
+            self.draw_sampled_batch(&texture.texels(), triangles, key, depth);
+        }
+    }
+
+    fn draw_sampled_batch<'a>(
+        &mut self,
+        texture: &(impl Sampler + Sync),
         triangles: impl Iterator<Item = &'a PreparedPerspectiveTextureTriangle> + Clone + Sync,
         key: Option<u32>,
         depth: &mut [f64],
@@ -1434,7 +1650,7 @@ impl Graphics {
 
     fn draw_prepared_texture_triangle(
         target: &mut impl bands::Target,
-        texture: &Texture,
+        texture: &impl Sampler,
         triangle: PreparedPerspectiveTextureTriangle,
         transparent: Option<u32>,
     ) {
@@ -1553,7 +1769,7 @@ impl Graphics {
 
     fn raster_perspective_texture<const MODULATE: bool, const TRANSPARENT: bool>(
         target: &mut impl bands::Target,
-        texture: &Texture,
+        texture: &impl Sampler,
         raster: PerspectiveTextureRaster,
         transparent: u32,
     ) {
@@ -1634,7 +1850,7 @@ impl Graphics {
         const FINITE_VALUES: bool,
     >(
         target: &mut impl bands::Target,
-        texture: &Texture,
+        texture: &impl Sampler,
         raster: PerspectiveTextureRaster,
         transparent: u32,
     ) {
@@ -1651,7 +1867,7 @@ impl Graphics {
     #[target_feature(enable = "avx")]
     unsafe fn raster_perspective_texture_avx<const MODULATE: bool, const TRANSPARENT: bool>(
         target: &mut impl bands::Target,
-        texture: &Texture,
+        texture: &impl Sampler,
         raster: PerspectiveTextureRaster,
         transparent: u32,
     ) {
@@ -1672,7 +1888,7 @@ impl Graphics {
         const VECTOR_RGB: bool,
     >(
         target: &mut impl bands::Target,
-        texture: &Texture,
+        texture: &impl Sampler,
         raster: PerspectiveTextureRaster,
         transparent: u32,
         shadow: Option<&receivers::Receiver<'_>>,
@@ -1765,9 +1981,15 @@ impl Graphics {
                                 .iter()
                                 .all(|value| value.is_finite())
                         {
-                            let texel = texture.sample_wrapped(interpolated[0], interpolated[1]);
-                            // Test the original texel, before lighting changes
-                            // its RGB. Opaque instantiations remove this branch.
+                            let texel = texture.perspective_texel(
+                                interpolated[0],
+                                interpolated[1],
+                                inverse_q,
+                                &attribute_dx,
+                                &attribute_dy,
+                            );
+                            // Reject holes before lighting, depth or ID writes.
+                            // The opaque instantiation removes this branch.
                             if !TRANSPARENT || texel != transparent {
                                 if let Some(shadow) = shadow {
                                     let lit = [interpolated[2], interpolated[3], interpolated[4]];
@@ -1979,9 +2201,9 @@ impl Graphics {
     /// Draw a one-pixel Gouraud segment into the same depth buffer as triangles.
     ///
     /// Scan the inclusive range of pixels along the major axis, sampling at
-    /// their centers clamped to the segment. Floor the resulting minor
-    /// coordinate. Interpolate inverse depth and depth-weighted RGB in
-    /// projected screen distance.
+    /// their centers clamped to the segment. Floor the minor coordinate or
+    /// split coverage across adjacent centers with SCREEN ANTIALIAS. Interpolate
+    /// inverse depth and depth-weighted RGB in projected screen distance.
     pub fn gouraud_line(
         &mut self,
         vertices: [[f64; 6]; 2],
@@ -1992,24 +2214,41 @@ impl Graphics {
         self.validate_depth_buffer(depth, depth_width, depth_height)?;
         let endpoint = (vertices[1][0], vertices[1][1]);
         let vertices = self.map_depth_vertices(vertices)?;
-        let pixels = self.prepare_gouraud_line(vertices)?;
-        for DepthLinePixel { x, y, q, rgb } in pixels {
-            let depth_index = x * depth_height + y;
-            if depth_wins(q, depth[depth_index]) {
-                depth[depth_index] = q;
-                let canvas_row = (self.height - 1 - y) * self.width;
-                self.write_depth_pixel(canvas_row + x, rgb, q);
-                self.buffer_dirty = true;
-            }
+        if self.antialias {
+            self.draw_gouraud_line::<true>(vertices, depth, depth_height)?;
+        } else {
+            self.draw_gouraud_line::<false>(vertices, depth, depth_height)?;
         }
         self.move_depth_primitive_cursor(endpoint);
         Ok(())
     }
 
-    fn prepare_gouraud_line(
-        &self,
+    fn draw_gouraud_line<const AA: bool>(
+        &mut self,
+        vertices: [[f64; 6]; 2],
+        depth: &mut [f64],
+        depth_height: usize,
+    ) -> BasicResult<()> {
+        // For bounded endpoints, each interpolated component is within
+        // 2e120 and q stays above 1e-61 (interpolation starts at the
+        // nearer endpoint). All RGB quotients are therefore finite. Only
+        // extreme inputs need to stage pixels until validation completes.
+        if vertices
+            .iter()
+            .all(|v| v[2] >= 1e-60 && v.iter().all(|component| component.abs() <= 1e60))
+        {
+            self.raster_gouraud_line::<AA, true>(vertices, depth, depth_height)
+        } else {
+            self.raster_gouraud_line::<AA, false>(vertices, depth, depth_height)
+        }
+    }
+
+    fn raster_gouraud_line<const AA: bool, const BOUNDED: bool>(
+        &mut self,
         mut vertices: [[f64; 6]; 2],
-    ) -> BasicResult<Vec<DepthLinePixel>> {
+        depth: &mut [f64],
+        depth_height: usize,
+    ) -> BasicResult<()> {
         let dx = vertices[1][0] - vertices[0][0];
         let dy = vertices[1][1] - vertices[0][1];
         if !dx.is_finite() || !dy.is_finite() {
@@ -2035,7 +2274,7 @@ impl Graphics {
             return Err(BasicError::new(ErrorCode::InvalidArgument));
         }
         if a[2] <= 0.0 || b[2] <= 0.0 {
-            return Ok(Vec::new());
+            return Ok(());
         }
 
         let [xmin, xmax, ymin, ymax] = self.depth_viewport();
@@ -2043,17 +2282,42 @@ impl Graphics {
         let high = [xmax, ymax];
         let first = a[major].floor().max(low[major]);
         let last = b[major].floor().min(high[major]);
+        let fringe = if AA { 0.5 } else { 0.0 };
         if first > last
-            || a[minor].max(b[minor]).floor() < low[minor]
-            || a[minor].min(b[minor]).floor() > high[minor]
+            || (a[minor].max(b[minor]) + fringe).floor() < low[minor]
+            || (a[minor].min(b[minor]) - fringe).floor() > high[minor]
         {
-            return Ok(Vec::new());
+            return Ok(());
         }
         let (first, last) = (first as usize, last as usize);
         let mut pixels = Vec::new();
-        pixels
-            .try_reserve_exact(last - first + 1)
-            .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
+        if !BOUNDED {
+            pixels
+                .try_reserve_exact((last - first + 1) * if AA { 2 } else { 1 })
+                .map_err(|_| BasicError::new(ErrorCode::Overflow))?;
+        }
+        let mut paint = |pixel: DepthLinePixel| {
+            let DepthLinePixel {
+                x,
+                y,
+                q,
+                rgb,
+                coverage,
+            } = pixel;
+            let depth_index = x * depth_height + y;
+            if depth_wins(q, depth[depth_index]) {
+                depth[depth_index] = q;
+                let canvas_row = (self.height - 1 - y) * self.width;
+                let index = canvas_row + x;
+                let background = self.buffer[index];
+                self.write_depth_pixel(index, rgb, q);
+                if AA {
+                    // Fog belongs to the stroke, not the existing background.
+                    self.buffer[index] = antialias::blend(self.buffer[index], background, coverage);
+                }
+                self.buffer_dirty = true;
+            }
+        };
         let span = b[major] - a[major];
         let minor_delta = b[minor] - a[minor];
         for index in first..=last {
@@ -2070,30 +2334,72 @@ impl Graphics {
                     end - delta * (1.0 - t)
                 }
             };
-            let other = interpolate(a[minor], b[minor], minor_delta).floor();
-            if !other.is_finite() {
+            let position = interpolate(a[minor], b[minor], minor_delta);
+            if !BOUNDED && !position.is_finite() {
                 return Err(BasicError::new(ErrorCode::InvalidArgument));
             }
-            if other < low[minor] || other > high[minor] {
-                continue;
-            }
+            let (other, fraction) = if AA {
+                let centre = if span > 0.0 { position - 0.5 } else { position };
+                let other = centre.floor();
+                let fraction = if span > 0.0 {
+                    ((centre - other) * 256.0 + 0.5) as u32
+                } else {
+                    0
+                };
+                if other + 1.0 < low[minor]
+                    || other > high[minor]
+                    || (other < low[minor] && fraction == 0)
+                {
+                    continue;
+                }
+                (other, fraction)
+            } else {
+                // Both clip limits are integers. After this half-open check
+                // the cast below already gives the containing pixel.
+                if position < low[minor] || position >= high[minor] + 1.0 {
+                    continue;
+                }
+                (position, 0)
+            };
             let [q, r, g, b] =
                 std::array::from_fn(|i| interpolate(attrs_a[i], attrs_b[i], attribute_delta[i]));
             let channels = [r / q, g / q, b / q];
-            if !q.is_finite() || q <= 0.0 || channels.iter().any(|channel| !channel.is_finite()) {
+            if !BOUNDED
+                && (!q.is_finite()
+                    || q <= 0.0
+                    || channels.iter().any(|channel| !channel.is_finite()))
+            {
                 return Err(BasicError::new(ErrorCode::InvalidArgument));
             }
-            let mut xy = [0; 2];
-            xy[major] = index;
-            xy[minor] = other as usize;
-            pixels.push(DepthLinePixel {
-                x: xy[0],
-                y: xy[1],
-                q,
-                rgb: rounded_rgb(channels),
-            });
+            let rgb = rounded_rgb(channels);
+            let mut push = |coordinate: f64, coverage| {
+                if !AA || (coverage != 0 && coordinate >= low[minor] && coordinate <= high[minor]) {
+                    let mut xy = [0; 2];
+                    xy[major] = index;
+                    xy[minor] = coordinate as usize;
+                    let pixel = DepthLinePixel {
+                        x: xy[0],
+                        y: xy[1],
+                        q,
+                        rgb,
+                        coverage,
+                    };
+                    if BOUNDED {
+                        paint(pixel);
+                    } else {
+                        pixels.push(pixel);
+                    }
+                }
+            };
+            push(other, if AA { 256 - fraction } else { 0 });
+            if AA {
+                push(other + 1.0, fraction);
+            }
         }
-        Ok(pixels)
+        if !BOUNDED {
+            pixels.into_iter().for_each(paint);
+        }
+        Ok(())
     }
 
     pub(crate) fn prepare_gouraud_mesh(
@@ -2602,29 +2908,33 @@ impl Graphics {
             }
             let inv_ry = 1.0 / ry;
             if full_circle {
-                if draw_top <= cy && cy <= draw_bottom {
-                    let max_offset = (cy - draw_top).max(draw_bottom - cy);
-                    for offset in 0..=max_offset {
-                        let dy = offset as f64;
-                        let span = (1.0 - (dy * inv_ry).powi(2)).max(0.0).sqrt() * rx;
-                        let x_left = (cx as f64 - span).trunc() as i32;
-                        let x_right = (cx as f64 + span).trunc() as i32;
-                        let upper = cy - offset;
-                        if upper >= draw_top {
-                            self.fill_scanline_visible(upper, x_left as i64, x_right as i64, color);
-                        }
-                        let lower = cy + offset;
-                        if offset != 0 && lower <= draw_bottom {
-                            self.fill_scanline_visible(lower, x_left as i64, x_right as i64, color);
-                        }
+                // A pair of symmetric rows shares one clipped span. Start at the
+                // nearest visible row, even when the centre is outside the viewport.
+                let first = cy.abs_diff(cy.clamp(draw_top, draw_bottom));
+                let last = cy.abs_diff(draw_top).max(cy.abs_diff(draw_bottom));
+                let rows = i64::from(draw_top)..=i64::from(draw_bottom);
+                for offset in first..=last {
+                    let dy = f64::from(offset) * inv_ry;
+                    let span = (1.0 - dy.powi(2)).max(0.0).sqrt() * rx;
+                    let left = ((cx as f64 - span).trunc() as i32).max(clip_left);
+                    let right = ((cx as f64 + span).trunc() as i32).min(clip_right);
+                    if left > right {
+                        continue;
                     }
-                } else {
-                    for y in draw_top..=draw_bottom {
-                        let dy = y as f64 - cy as f64;
-                        let span = (1.0 - (dy * inv_ry).powi(2)).max(0.0).sqrt() * rx;
-                        let x_left = (cx as f64 - span).trunc() as i32;
-                        let x_right = (cx as f64 + span).trunc() as i32;
-                        self.fill_scanline_visible(y, x_left as i64, x_right as i64, color);
+                    let mut paint = |y: i64| {
+                        if rows.contains(&y) {
+                            let row = y as usize * self.width;
+                            let pixels =
+                                &mut self.buffer[row + left as usize..=row + right as usize];
+                            // Keep wide stores even in builds optimized for code size.
+                            let (blocks, tail) = pixels.as_chunks_mut::<8>();
+                            blocks.fill([color; 8]);
+                            tail.fill(color);
+                        }
+                    };
+                    paint(i64::from(cy) - i64::from(offset));
+                    if offset != 0 {
+                        paint(i64::from(cy) + i64::from(offset));
                     }
                 }
             } else {
@@ -2641,29 +2951,45 @@ impl Graphics {
                     }
                     let ndy = dy * inv_ry;
                     let row = y as usize * self.width;
-                    for x in left..=right {
-                        let ndx = (x as f64 - cx as f64) * inv_rx;
-                        let mut angle = ndy.atan2(ndx);
-                        if angle < start_angle {
-                            angle += std::f64::consts::TAU;
-                        }
-                        if angle >= start_angle && angle <= end_angle {
-                            self.buffer[row + x as usize] = color;
-                        }
-                    }
+                    let pixels = &mut self.buffer[row + left as usize..=row + right as usize];
+                    Self::fill_sector_row(
+                        pixels,
+                        f64::from(left) - f64::from(cx),
+                        inv_rx,
+                        ndy,
+                        start_angle,
+                        end_angle,
+                        color,
+                    );
                 }
             }
+        } else if self.antialias {
+            self.antialiased_arc((x, y), (rx, ry), start_angle, end_angle, color);
+        } else if full_circle && self.mask == 255 && rx == ry {
+            self.solid_circle(cx, cy, rx, color);
         } else {
             let steps = ((rx.max(ry) * std::f64::consts::TAU).ceil() as usize).clamp(16, 20_000);
             let total = end_angle - start_angle;
             let mut previous: Option<(i32, i32)> = None;
             for i in 0..=steps {
                 let angle = start_angle + total * (i as f64 / steps as f64);
-                let px = (cx as f64 + rx * angle.cos()).round() as i32;
-                let py = (cy as f64 + ry * angle.sin()).round() as i32;
+                let (sin, cos) = angle.sin_cos();
+                let px = round_unscaled_canvas_coord(f64::from(cx) + rx * cos);
+                let py = round_unscaled_canvas_coord(f64::from(cy) + ry * sin);
                 if let Some((lx, ly)) = previous {
                     if lx != px || ly != py {
-                        self.line_canvas(lx, ly, px, py, color);
+                        if lx.abs_diff(px) <= 1 && ly.abs_diff(py) <= 1 {
+                            // A one-step segment uses only the first two mask
+                            // bits. A solid stroke already painted its first dot.
+                            if self.mask != 255 && self.mask & 1 != 0 {
+                                self.draw_brush(lx, ly, color);
+                            }
+                            if self.mask & 2 != 0 {
+                                self.draw_brush(px, py, color);
+                            }
+                        } else {
+                            self.line_canvas(lx, ly, px, py, color);
+                        }
                     }
                 } else {
                     self.draw_brush(px, py, color);
@@ -2923,46 +3249,21 @@ impl Graphics {
         alpha: f64,
     ) -> BasicResult<()> {
         alpha::validate_alpha(alpha)?;
-        let image = Image::parse(sprite)?;
-        match (image.encoding, alpha == 1.0) {
-            (Encoding::Rgba, _) => self.draw_sprite_alpha_impl::<true, true>(
-                sprite,
-                image,
-                x,
-                y,
-                transparent,
-                sprite_id,
-                hittest_only,
-                alpha,
-            ),
-            (Encoding::Rgb, true) => self.draw_sprite_alpha_impl::<false, false>(
-                sprite,
-                image,
-                x,
-                y,
-                transparent,
-                sprite_id,
-                hittest_only,
-                alpha,
-            ),
-            (Encoding::Rgb, false) => self.draw_sprite_alpha_impl::<true, false>(
-                sprite,
-                image,
-                x,
-                y,
-                transparent,
-                sprite_id,
-                hittest_only,
-                alpha,
-            ),
-        }
+        self.draw_sprite_image(
+            SpriteImage::decode(sprite)?,
+            x,
+            y,
+            transparent,
+            sprite_id,
+            hittest_only,
+            alpha,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw_sprite_alpha_impl<const BLEND: bool, const RGBA: bool>(
+    pub(crate) fn draw_sprite_image(
         &mut self,
-        sprite: &str,
-        image: Image<'_>,
+        image: SpriteImage,
         x: f64,
         y: f64,
         transparent: Option<i32>,
@@ -2970,61 +3271,112 @@ impl Graphics {
         hittest_only: bool,
         alpha: f64,
     ) -> BasicResult<()> {
-        let w = image.width;
-        let h = image.height;
-        let pixels = image.pixels()?;
-        let transparent_rgb = transparent.map(resolve_color_number);
         let id = sprite_id.unwrap_or(0);
         if id < 0 {
             return Err(BasicError::new(ErrorCode::InvalidArgument));
         }
+        self.reset_sprite_hits();
+        if sprite_id == Some(0) {
+            return Err(BasicError::new(ErrorCode::InvalidArgument));
+        }
+        if id > 0 && !hittest_only {
+            self.sprite_delete(id);
+        }
+        let sprite = SpriteMemory {
+            image,
+            transparent: transparent.map(resolve_color_number),
+            alpha,
+            footprint: SpriteFootprint::default(),
+        };
+        self.blit_sprite(sprite, id, x, y, hittest_only);
+        Ok(())
+    }
+
+    fn reset_sprite_hits(&mut self) {
         self.hit = false;
         self.hit_color = false;
         self.hit_sprite = false;
         self.hit_color_rgb = 0;
         self.hit_id = 0;
-        if let Some(id) = sprite_id {
-            if id <= 0 {
-                return Err(BasicError::new(ErrorCode::InvalidArgument));
-            }
-            if !hittest_only {
-                self.clear_owner_for_id(id);
-                self.sprites.insert(
-                    id,
-                    SpriteMemory {
-                        data: sprite.to_string(),
-                        transparent: transparent_rgb,
-                        alpha,
-                        pixels: Vec::new(),
-                    },
-                );
-            }
+    }
+
+    fn blit_sprite(&mut self, mut sprite: SpriteMemory, id: i32, x: f64, y: f64, hittest: bool) {
+        if hittest && self.collision_mode == 0 {
+            return;
         }
-        let (left, bottom) = self.user_to_canvas(x, y);
-        let top = bottom - h as i32 + 1;
-        if !hittest_only && (!BLEND || alpha > 0.0) {
-            self.buffer_dirty = true;
+        self.buffer_dirty |= !hittest && sprite.alpha > 0.0;
+        let pos = self.user_to_canvas(x, y);
+        if sprite.image.0.rgba {
+            self.draw_sprite_pixels::<true, true>(&mut sprite, id, pos, hittest);
+        } else if sprite.alpha == 1.0 {
+            self.draw_sprite_pixels::<false, false>(&mut sprite, id, pos, hittest);
+        } else {
+            self.draw_sprite_pixels::<true, false>(&mut sprite, id, pos, hittest);
         }
+        if !hittest && id > 0 {
+            self.sprites.insert(id, sprite);
+        }
+    }
+
+    fn draw_sprite_pixels<const BLEND: bool, const RGBA: bool>(
+        &mut self,
+        sprite: &mut SpriteMemory,
+        id: i32,
+        (left, bottom): (i32, i32),
+        hittest: bool,
+    ) {
+        let image = &sprite.image.0;
+        if image.data.is_empty() {
+            return;
+        }
+        let Some((x0, x1, y0, y1)) = self.drawable_bounds() else {
+            return;
+        };
+        // Clip once in wide coordinates, including when the anchor is at
+        // either i32 limit. Both source and canvas rows run top to bottom.
+        let left = i64::from(left);
+        let end = i64::from(bottom) + 1;
+        let top = end - image.height as i64;
+        let x0 = left.max(i64::from(x0));
+        let x1 = (left + image.width as i64).min(i64::from(x1) + 1);
+        let y0 = top.max(i64::from(y0));
+        let y1 = end.min(i64::from(y1) + 1);
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+
+        sprite.footprint = SpriteFootprint {
+            column: (x0 - left) as usize,
+            row: (y0 - top) as usize,
+            width: (x1 - x0) as usize,
+            height: (y1 - y0) as usize,
+            canvas: y0 as usize * self.width + x0 as usize,
+        };
+        let alpha = sprite.alpha;
         let detect_color = matches!(self.collision_mode, 1 | 3);
         let detect_sprite = matches!(self.collision_mode, 2 | 3);
-        let mut touched = Vec::new();
-        for row in 0..h {
-            for col in 0..w {
-                let pixel = pixels[row * w + col];
+        // An unkeyed RGB sprite with collisions disabled is a row copy.
+        // Keep ownership even in COLMODE 0 for later HITTEST calls.
+        if !BLEND && !detect_color && !detect_sprite && sprite.transparent.is_none() {
+            for (start, row, count) in sprite.footprint.rows(image, self.width) {
+                self.buffer[row..row + count].copy_from_slice(&image.data[start..start + count]);
+                if id > 0 {
+                    self.owner[row..row + count].fill(id);
+                }
+            }
+            return;
+        }
+        for (start, row, count) in sprite.footprint.rows(image, self.width) {
+            for (col, &pixel) in image.data[start..start + count].iter().enumerate() {
                 let (rgb, source_alpha) = if RGBA {
                     (pixel >> 8, pixel as u8)
                 } else {
                     (pixel, 255)
                 };
-                if source_alpha == 0 || Some(rgb) == transparent_rgb {
+                if source_alpha == 0 || Some(rgb) == sprite.transparent {
                     continue;
                 }
-                let cx = left + col as i32;
-                let cy = top + row as i32;
-                if !self.in_drawable_bounds(cx, cy) {
-                    continue;
-                }
-                let idx = self.index(cx, cy).unwrap();
+                let idx = row + col;
                 if detect_color {
                     let current = self.buffer[idx];
                     let color_hit = match self.collision_color {
@@ -3045,11 +3397,17 @@ impl Graphics {
                     if self.hit_id == 0 {
                         self.hit_id = self.owner[idx];
                     }
+                    if hittest && !detect_color {
+                        return;
+                    }
                     continue;
                 }
-                if !hittest_only {
+                if !hittest {
                     if !BLEND || (RGBA && source_alpha == 255 && alpha == 1.0) {
                         self.buffer[idx] = rgb;
+                    } else if RGBA && alpha == 1.0 {
+                        self.buffer[idx] =
+                            alpha::blend_rgba_pixel(rgb, self.buffer[idx], source_alpha);
                     } else if alpha > 0.0 {
                         let pixel_opacity = if RGBA {
                             alpha * (f64::from(source_alpha) / 255.0)
@@ -3060,19 +3418,10 @@ impl Graphics {
                     }
                     if id > 0 {
                         self.owner[idx] = id;
-                        touched.push(idx);
                     }
                 }
             }
         }
-        if !hittest_only {
-            if let Some(id) = sprite_id {
-                if let Some(mem) = self.sprites.get_mut(&id) {
-                    mem.pixels = touched;
-                }
-            }
-        }
-        Ok(())
     }
 
     pub fn sprite_move(
@@ -3097,18 +3446,34 @@ impl Graphics {
         if let Some(alpha) = alpha {
             alpha::validate_alpha(alpha)?;
         }
-        let Some(mem) = self.sprites.get(&id) else {
+        let Some(mut sprite) = self.take_sprite(id) else {
             return Err(BasicError::new(ErrorCode::InvalidArgument));
         };
-        let transparent = transparent.or_else(|| mem.transparent.map(rgb_to_index_like));
-        let alpha = alpha.unwrap_or(mem.alpha);
-        let data = mem.data.clone();
-        self.draw_sprite_with_alpha(&data, x, y, transparent, Some(id), false, alpha)
+        if let Some(key) = transparent {
+            sprite.transparent = Some(resolve_color_number(key));
+        }
+        if let Some(alpha) = alpha {
+            sprite.alpha = alpha;
+        }
+        self.reset_sprite_hits();
+        self.blit_sprite(sprite, id, x, y, false);
+        Ok(())
+    }
+
+    fn take_sprite(&mut self, id: i32) -> Option<SpriteMemory> {
+        let mut sprite = self.sprites.remove(&id)?;
+        let area = std::mem::take(&mut sprite.footprint);
+        for (_, row, count) in area.rows(&sprite.image.0, self.width) {
+            for owner in &mut self.owner[row..row + count] {
+                // A later sprite may now own this pixel.
+                *owner = if *owner == id { 0 } else { *owner };
+            }
+        }
+        Some(sprite)
     }
 
     pub fn sprite_delete(&mut self, id: i32) {
-        self.clear_owner_for_id(id);
-        self.sprites.remove(&id);
+        self.take_sprite(id);
     }
 
     pub fn colmode(&mut self, mode: i32) -> BasicResult<()> {
@@ -3125,11 +3490,7 @@ impl Graphics {
 
     pub fn colreset(&mut self) {
         self.owner.fill(0);
-        self.hit = false;
-        self.hit_color = false;
-        self.hit_sprite = false;
-        self.hit_color_rgb = 0;
-        self.hit_id = 0;
+        self.reset_sprite_hits();
     }
 
     pub fn test(&self, x: f64, y: f64) -> i32 {
@@ -3204,6 +3565,15 @@ impl Graphics {
         gscr::load_png(path, Encoding::Rgba)
     }
 
+    pub(crate) fn image_dimensions(source: &str) -> BasicResult<(usize, usize)> {
+        let image = Image::parse(source)?;
+        if image.width == 0 || image.height == 0 {
+            return Err(BasicError::new(ErrorCode::InvalidValue));
+        }
+        image.validate_hex()?;
+        Ok((image.width, image.height))
+    }
+
     pub fn crop_gscr(
         source: &str,
         x: usize,
@@ -3214,15 +3584,18 @@ impl Graphics {
         Image::parse(source)?.crop(x, y, width, height)
     }
 
+    fn scaled_point(&self, scale: Scale, x: f64, y: f64) -> (f64, f64) {
+        let (left, bottom, sx, sy) = self.scale_canvas_geometry(scale);
+        (left + (x - scale.xmin) * sx, bottom - (y - scale.ymin) * sy)
+    }
+
     fn user_to_canvas(&self, x: f64, y: f64) -> (i32, i32) {
         if let Some(scale) = self.scale {
-            let (left, bottom, sx, sy) = self.scale_canvas_geometry(scale);
-            let cx = left + (x - scale.xmin) * sx;
-            let cy = bottom - (y - scale.ymin) * sy;
+            let (cx, cy) = self.scaled_point(scale, x, y);
             (round_scaled_canvas_coord(cx), round_scaled_canvas_coord(cy))
         } else {
-            let cx = (x.round() as i32).saturating_add(self.origin_x);
-            let logical_y = (y.round() as i32).saturating_add(self.origin_y);
+            let cx = round_unscaled_canvas_coord(x).saturating_add(self.origin_x);
+            let logical_y = round_unscaled_canvas_coord(y).saturating_add(self.origin_y);
             (cx, (self.height as i32 - 1).saturating_sub(logical_y))
         }
     }
@@ -3841,6 +4214,65 @@ impl Graphics {
         }
     }
 
+    // At fixed y, atan2 is monotone across a scanline. Each combination
+    // of wrap, lower test and upper test occupies a single interval.
+    // Find its end by bisection, retaining the original angle comparisons
+    // even at either boundary or on the row through the centre.
+    fn fill_sector_row(
+        pixels: &mut [u32],
+        dx: f64,
+        inv_rx: f64,
+        ndy: f64,
+        start: f64,
+        end: f64,
+        color: u32,
+    ) {
+        let region = |i: usize| {
+            let raw = ndy.atan2((dx + i as f64) * inv_rx);
+            let wrap = raw < start;
+            let angle = if wrap {
+                raw + std::f64::consts::TAU
+            } else {
+                raw
+            };
+            (wrap, angle >= start, angle <= end)
+        };
+        if pixels.len() < 4 || !inv_rx.is_finite() {
+            for (i, pixel) in pixels.iter_mut().enumerate() {
+                if let (_, true, true) = region(i) {
+                    *pixel = color;
+                }
+            }
+            return;
+        }
+        let last = region(pixels.len() - 1);
+        let mut first = 0;
+        let mut current = region(first);
+        while current != last {
+            let mut lo = first + 1;
+            let mut hi = pixels.len() - 1;
+            let mut next = last;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                let sample = region(mid);
+                if sample == current {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                    next = sample;
+                }
+            }
+            if let (_, true, true) = current {
+                pixels[first..hi].fill(color);
+            }
+            first = hi;
+            current = next;
+        }
+        if let (_, true, true) = last {
+            pixels[first..].fill(color);
+        }
+    }
+
     fn fill_scanline_visible(&mut self, y: i32, x1: i64, x2: i64, color: u32) {
         let mut left = x1.min(x2);
         let mut right = x1.max(x2);
@@ -3862,37 +4294,13 @@ impl Graphics {
         uv: (f64, f64, f64, f64),
         transparent: u32,
     ) {
+        let texture = texture.texels();
         let [(x0, y0), (x1, y1)] = points;
         if x0 == x1 || y0 == y1 {
             return;
         }
         let (u0, v0, u1, v1) = uv;
-        let vertices = [
-            TexturedVertex {
-                x: x0,
-                y: y0,
-                u: u0,
-                v: v0,
-            },
-            TexturedVertex {
-                x: x1,
-                y: y0,
-                u: u1,
-                v: v0,
-            },
-            TexturedVertex {
-                x: x1,
-                y: y1,
-                u: u1,
-                v: v1,
-            },
-            TexturedVertex {
-                x: x0,
-                y: y1,
-                u: u0,
-                v: v1,
-            },
-        ];
+        let vertices = rect_vertices(points, [u0, v0, u1, v1]);
         let triangles = [
             [vertices[0], vertices[1], vertices[2]],
             [vertices[0], vertices[2], vertices[3]],
@@ -3909,6 +4317,14 @@ impl Graphics {
         if left > right || top > bottom {
             return;
         }
+        let sample = |v: &[TexturedVertex; 3], px, py| {
+            let l0 = edge_function(v[1], v[2], px, py) / area;
+            let l1 = edge_function(v[2], v[0], px, py) / area;
+            let l2 = edge_function(v[0], v[1], px, py) / area;
+            let u = v[0].u * l0 + v[1].u * l1 + v[2].u * l2;
+            let tv = v[0].v * l0 + v[1].v * l1 + v[2].v * l2;
+            texture.sample_wrapped(u, tv)
+        };
         // Thin wall strips have long vertical spans. Each destination pixel
         // is independent, so choosing columns preserves the original image
         // while making the selected triangle invariant in the inner loop.
@@ -3947,12 +4363,7 @@ impl Graphics {
                     for y in span_top..span_end {
                         let py = y as f64 + 0.5;
                         let row = y as usize * self.width;
-                        let l0 = edge_function(v[1], v[2], px, py) / area;
-                        let l1 = edge_function(v[2], v[0], px, py) / area;
-                        let l2 = edge_function(v[0], v[1], px, py) / area;
-                        let u = v[0].u * l0 + v[1].u * l1 + v[2].u * l2;
-                        let tv = v[0].v * l0 + v[1].v * l1 + v[2].v * l2;
-                        let texel = texture.sample_wrapped(u, tv);
+                        let texel = sample(v, px, py);
                         if !TRANSPARENT || texel != transparent {
                             self.buffer[row + x as usize] = texel;
                         }
@@ -3961,10 +4372,30 @@ impl Graphics {
             }
             return;
         }
-        if !TRANSPARENT
-            && right - left + 1 >= 32
-            && self.copy_unit_texture_rows(texture, points, uv, [(left, top), (right, bottom)])
+        if right - left + 1 >= 32
+            && self.copy_unit_texture_rows::<TRANSPARENT>(
+                texture,
+                points,
+                uv,
+                [(left, top), (right, bottom)],
+                transparent,
+            )
         {
+            return;
+        }
+        // Large point-sampled rectangles reuse the row and column maps
+        // used for opacity. Only ambiguous texels need the triangle weights.
+        if self.draw_mapped_rect::<TRANSPARENT>(
+            texture,
+            [x0, y0, x1, y1],
+            [u0, v0, u1, v1],
+            transparent,
+            |px, py| {
+                let edge = edge_function(vertices[0], vertices[2], px, py);
+                let second = if area > 0.0 { edge >= 0.0 } else { edge <= 0.0 };
+                sample(&triangles[usize::from(second)], px, py)
+            },
+        ) {
             return;
         }
         for y in top..=bottom {
@@ -4006,12 +4437,7 @@ impl Graphics {
                 let v = &triangles[usize::from(second)];
                 for x in span_left..span_end {
                     let px = x as f64 + 0.5;
-                    let l0 = edge_function(v[1], v[2], px, py) / area;
-                    let l1 = edge_function(v[2], v[0], px, py) / area;
-                    let l2 = edge_function(v[0], v[1], px, py) / area;
-                    let u = v[0].u * l0 + v[1].u * l1 + v[2].u * l2;
-                    let tv = v[0].v * l0 + v[1].v * l1 + v[2].v * l2;
-                    let texel = texture.sample_wrapped(u, tv);
+                    let texel = sample(v, px, py);
                     if !TRANSPARENT || texel != transparent {
                         self.buffer[row + x as usize] = texel;
                     }
@@ -4020,12 +4446,13 @@ impl Graphics {
         }
     }
 
-    fn copy_unit_texture_rows(
+    fn copy_unit_texture_rows<const TRANSPARENT: bool>(
         &mut self,
-        texture: &Texture,
+        texture: Texels<'_>,
         points: [(i32, i32); 2],
         uv: (f64, f64, f64, f64),
         visible: [(i32, i32); 2],
+        transparent: u32,
     ) -> bool {
         let [(x0, y0), (x1, y1)] = points;
         if x1 <= x0 || y0 <= y1 {
@@ -4054,14 +4481,22 @@ impl Graphics {
         for row in 0..height {
             let src = (source_y as usize + row) * texture.width + source_x as usize;
             let dst = (top as usize + row) * self.width + left as usize;
-            self.buffer[dst..dst + width].copy_from_slice(&texture.pixels[src..src + width]);
+            let source = &texture.pixels[src..src + width];
+            let dest = &mut self.buffer[dst..dst + width];
+            if TRANSPARENT {
+                for (d, &s) in dest.iter_mut().zip(source) {
+                    *d = if s == transparent { *d } else { s };
+                }
+            } else {
+                dest.copy_from_slice(source);
+            }
         }
         true
     }
 
     fn textured_triangle_canvas<const TRANSPARENT: bool>(
         &mut self,
-        texture: &Texture,
+        texture: &impl Sampler,
         v: [TexturedVertex; 3],
         transparent: u32,
     ) {
@@ -4104,28 +4539,31 @@ impl Graphics {
             return;
         }
         let positive = area > 0.0;
+        let exact = use_texture_span(v, left, right);
         for y in top..=bottom {
             let py = y as f64 + 0.5;
             let row = y as usize * self.width;
-            for x in left..=right {
+            for x in texture_span::<false>(v, y, left, right, exact) {
                 let px = x as f64 + 0.5;
                 let w0 = edge_function(v[1], v[2], px, py);
                 let w1 = edge_function(v[2], v[0], px, py);
                 let w2 = edge_function(v[0], v[1], px, py);
-                let inside = if positive {
-                    w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0
-                } else {
-                    w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0
-                };
-                if !inside {
-                    continue;
+                if !exact {
+                    let inside = if positive {
+                        w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0
+                    } else {
+                        w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0
+                    };
+                    if !inside {
+                        continue;
+                    }
                 }
                 let l0 = w0 / area;
                 let l1 = w1 / area;
                 let l2 = w2 / area;
                 let u = v[0].u * l0 + v[1].u * l1 + v[2].u * l2;
                 let tv = v[0].v * l0 + v[1].v * l1 + v[2].v * l2;
-                let texel = texture.sample_wrapped(u, tv);
+                let texel = texture.texel(u, tv);
                 if !TRANSPARENT || texel != transparent {
                     self.buffer[row + x as usize] = texel;
                 }
@@ -4247,10 +4685,112 @@ impl Graphics {
 
     fn line_canvas_phase(
         &mut self,
-        mut x0: i32,
-        mut y0: i32,
+        x0: i32,
+        y0: i32,
         x1: i32,
         y1: i32,
+        color: u32,
+        pixel_index: u8,
+        skip_first_pixel: bool,
+    ) -> u8 {
+        if self.antialias {
+            return self.antialiased_line((x0, y0), (x1, y1), color, pixel_index, skip_first_pixel);
+        }
+        // A Bresenham segment cannot leave its endpoint bounding box.
+        if self.pen_width == 1 && self.in_drawable_bounds(x0, y0) && self.in_drawable_bounds(x1, y1)
+        {
+            let a = (x0, y0);
+            let b = (x1, y1);
+            if self.mask == 255 {
+                self.visible_line::<false>(a, b, color, pixel_index, skip_first_pixel)
+            } else {
+                self.visible_line::<true>(a, b, color, pixel_index, skip_first_pixel)
+            }
+        } else {
+            self.integer_line((x0, y0), (x1, y1), color, pixel_index, skip_first_pixel)
+        }
+    }
+
+    // Only the masked variant advances a rotating pattern in the inner loop.
+    fn visible_line<const MASKED: bool>(
+        &mut self,
+        (x0, y0): (i32, i32),
+        (x1, y1): (i32, i32),
+        color: u32,
+        phase: u8,
+        skip_first: bool,
+    ) -> u8 {
+        let dx = (x1 - x0).abs();
+        let dy = (y1 - y0).abs();
+        let stride = self.width as isize;
+        let sx = if x0 < x1 { 1 } else { -1 };
+        let sy = if y0 < y1 { stride } else { -stride };
+        let (major, minor, step, drift) = if dx >= dy {
+            (dx, dy, sx, sy)
+        } else {
+            (dy, dx, sy, sx)
+        };
+        let mut pos = y0 as isize * stride + x0 as isize;
+        let next = ((u32::from(phase) + major as u32 + u32::from(!skip_first)) & 7) as u8;
+        let mut bits = self.mask.rotate_right(u32::from(phase));
+        if !skip_first {
+            if !MASKED || bits & 1 != 0 {
+                self.buffer[pos as usize] = color;
+            }
+            bits = bits.rotate_right(1);
+        }
+        if !MASKED && dx == 0 {
+            // The start was handled above. A solid column can visit the
+            // remaining pixels in any order. Reversing small groups reduces
+            // cache contention at the row strides of 640 and 1280 modes.
+            const ROWS: isize = 5;
+            for _ in 0..dy as isize / ROWS {
+                pos += ROWS * sy;
+                for i in 0..ROWS {
+                    self.buffer[(pos - i * sy) as usize] = color;
+                }
+            }
+            for _ in 0..dy as isize % ROWS {
+                pos += sy;
+                self.buffer[pos as usize] = color;
+            }
+            return next;
+        }
+        // Advance the error by two steps at a time. If the slope is at
+        // least 1/2 there is always one drift in the pair. The remainder
+        // decides whether there is another. Keep the strict tie at halfway.
+        let (pair_step, remainder) = if minor >= major - minor {
+            (2 * step + drift, minor - (major - minor))
+        } else {
+            (2 * step, 2 * minor)
+        };
+        let mut error = major / 2;
+        for _ in 0..major / 2 {
+            let middle = pos + step + if error < minor { drift } else { 0 };
+            pos += pair_step;
+            error -= remainder;
+            if error < 0 {
+                error += major;
+                pos += drift;
+            }
+            if !MASKED || bits & 1 != 0 {
+                self.buffer[middle as usize] = color;
+            }
+            if !MASKED || bits & 2 != 0 {
+                self.buffer[pos as usize] = color;
+            }
+            bits = bits.rotate_right(2);
+        }
+        if major & 1 != 0 && (!MASKED || bits & 1 != 0) {
+            self.buffer[y1 as usize * self.width + x1 as usize] = color;
+        }
+        next
+    }
+
+    fn integer_line(
+        &mut self,
+        (mut x0, mut y0): (i32, i32),
+        (x1, y1): (i32, i32),
         color: u32,
         mut pixel_index: u8,
         skip_first_pixel: bool,
@@ -4287,18 +4827,29 @@ impl Graphics {
     }
 
     fn draw_brush(&mut self, x: i32, y: i32, color: u32) {
-        if self.pen_width == 1 {
-            self.set_canvas_pixel(x, y, color);
-            return;
+        match self.pen_width {
+            1 => self.set_canvas_pixel(x, y, color),
+            2 => self.square_brush::<2>(x, y, color),
+            _ => self.square_brush::<4>(x, y, color),
         }
-        let padding = self.pen_width / 2;
-        self.fill_canvas_rect(
-            x - padding,
-            y - padding,
-            x + padding - 1,
-            y + padding - 1,
-            color,
-        );
+    }
+
+    fn square_brush<const WIDTH: usize>(&mut self, x: i32, y: i32, color: u32) {
+        let half = (WIDTH / 2) as i32;
+        let left = x.saturating_sub(half);
+        let top = y.saturating_sub(half);
+        let right = x.saturating_add(half - 1);
+        let bottom = y.saturating_add(half - 1);
+        if self.in_drawable_bounds(left, top) && self.in_drawable_bounds(right, bottom) {
+            // Fixed-size rows use a single wide store for each row of the brush.
+            let mut row = top as usize * self.width + left as usize;
+            for _ in 0..WIDTH {
+                self.buffer[row..row + WIDTH].fill(color);
+                row += self.width;
+            }
+        } else {
+            self.fill_canvas_rect(left, top, right, bottom, color);
+        }
     }
 
     fn draw_opaque_rotated_label(
@@ -4600,19 +5151,6 @@ impl Graphics {
     fn get_canvas_pixel(&self, x: i32, y: i32) -> Option<u32> {
         self.index(x, y).map(|idx| self.buffer[idx])
     }
-
-    fn clear_owner_for_id(&mut self, id: i32) {
-        let Some(sprite) = self.sprites.get(&id) else {
-            return;
-        };
-        for &idx in &sprite.pixels {
-            // An overlapping sprite may have claimed this pixel since the draw.
-            let owner = &mut self.owner[idx];
-            if *owner == id {
-                *owner = 0;
-            }
-        }
-    }
 }
 
 #[inline]
@@ -4658,6 +5196,67 @@ fn unit_texel_origin(start: f64, end: f64, extent: i32) -> Option<i64> {
     let roundoff = 8.0 * f64::EPSILON * start.abs().max(end.abs()).max(1.0);
     let distance_to_boundary = 0.5 - (start - offset).abs();
     (distance_to_boundary > roundoff).then_some(offset as i64)
+}
+
+fn rect_vertices(
+    [(x0, y0), (x1, y1)]: [(i32, i32); 2],
+    [u0, v0, u1, v1]: [f64; 4],
+) -> [TexturedVertex; 4] {
+    [
+        (x0, y0, u0, v0),
+        (x1, y0, u1, v0),
+        (x1, y1, u1, v1),
+        (x0, y1, u0, v1),
+    ]
+    .map(|(x, y, u, v)| TexturedVertex { x, y, u, v })
+}
+
+#[inline]
+fn use_texture_span(v: [TexturedVertex; 3], left: i32, right: i32) -> bool {
+    // On short rows, two intersections cost more than testing each pixel.
+    right.saturating_sub(left) >= 12
+        && v.iter()
+            .all(|v| v.x.unsigned_abs() <= 1 << 20 && v.y.unsigned_abs() <= 1 << 20)
+}
+
+// At half-integer y no vertex lies on the scanline. Under the coordinate
+// bound, each intersection is an integer plus an exact half-integer
+// product divided by dy. A non-tie is at least 1/(2*abs(dy)) >= 2^-22
+// away from a pixel center. Rounding here is below 2^-30, and a tie is
+// exactly representable. Outside the bound, use the per-pixel edge tests.
+#[inline(always)]
+fn texture_span<const BLENDED: bool>(
+    [a, b, c]: [TexturedVertex; 3],
+    y: i32,
+    left: i32,
+    right: i32,
+    exact: bool,
+) -> std::ops::RangeInclusive<i32> {
+    if !exact {
+        return left..=right;
+    }
+    let at = |p: TexturedVertex, q: TexturedVertex| {
+        let dx = f64::from(q.x) - f64::from(p.x);
+        let dy = f64::from(q.y) - f64::from(p.y);
+        f64::from(p.x) + (f64::from(y) + 0.5 - f64::from(p.y)) * dx / dy
+    };
+    // At y + 0.5 exactly one vertex is on the other side of the row.
+    let (u, v) = if (a.y > y) == (b.y > y) {
+        (at(c, a), at(c, b))
+    } else if (a.y > y) == (c.y > y) {
+        (at(b, a), at(b, c))
+    } else {
+        (at(a, b), at(a, c))
+    };
+    // A pixel at x is sampled at x + 0.5. Opaque triangles own both
+    // endpoints. Blended ones own only the left edge, even on a diagonal.
+    let first = |x: f64| -(bilinear::floor(0.5 - x) as i32);
+    let last = if BLENDED {
+        first(u.max(v)) - 1
+    } else {
+        bilinear::floor(u.max(v) - 0.5) as i32
+    };
+    left.max(first(u.min(v)))..=right.min(last)
 }
 
 fn edge_function(a: TexturedVertex, b: TexturedVertex, x: f64, y: f64) -> f64 {
@@ -4881,6 +5480,17 @@ fn build_axis_ticks(
     ticks
 }
 
+// Unscaled coordinates round halfway away from zero. The guard keeps the
+// float just below 0.5 from rounding up when the signed half is added.
+#[inline]
+fn round_unscaled_canvas_coord(value: f64) -> i32 {
+    if value.abs() < 0.5 {
+        0
+    } else {
+        (value + 0.5_f64.copysign(value)) as i32
+    }
+}
+
 // Python's round() uses ties-to-even. Scaled coordinates must use the same
 // rule so exact half-pixels land on the same inclusive canvas pixel.
 fn round_scaled_canvas_coord(value: f64) -> i32 {
@@ -5049,10 +5659,6 @@ fn format_axis_tick_labels(values: &[f64], tic: f64, force_scientific: bool) -> 
     } else {
         fixed
     }
-}
-
-fn rgb_to_index_like(rgb: u32) -> i32 {
-    rgb as i32
 }
 
 #[cfg(test)]
@@ -6284,6 +6890,35 @@ mod tests {
     }
 
     #[test]
+    fn unscaled_pixel_rounding_matches_round_including_half_neighbors() {
+        let check = |x: f64| {
+            assert_eq!(
+                super::round_unscaled_canvas_coord(x),
+                x.round() as i32,
+                "{x}"
+            )
+        };
+        for n in (0..=1280).chain([i32::MAX - 1, i32::MAX]) {
+            let half = f64::from(n) + 0.5;
+            for x in [half.next_down(), half, half.next_up()] {
+                check(x);
+                check(-x);
+            }
+        }
+        for x in [
+            0.,
+            -0.,
+            1e100,
+            -1e100,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ] {
+            check(x);
+        }
+    }
+
+    #[test]
     fn scale_mapping_rounds_exact_half_pixels_to_even_like_python() {
         let mut graphics = Graphics::new(640);
         graphics.set_origin(99, -77, Some((10, 15, 9, 4))).unwrap();
@@ -6629,6 +7264,7 @@ mod tests {
         let mut state = 0x3141_5926_5358_9793u64;
         for size in [1, 2, 3, 4, 7, 8, 16, 31, 32, 33, 256, 384, 1024] {
             let texture = Texture {
+                mipmaps: Default::default(),
                 width: size,
                 height: 3,
                 pixels: (0..size as u32 * 3).collect(),
@@ -6659,6 +7295,7 @@ mod tests {
     #[test]
     fn textured_rect_matches_quad_uvs_clipping_and_cursor() {
         let texture = Texture {
+            mipmaps: Default::default(),
             width: 32,
             height: 3,
             pixels: (0..96)
@@ -7038,6 +7675,7 @@ mod textured_rect_span_oracle_tests {
     #[test]
     fn narrow_columns_and_horizontal_spans_match_original_at_width_thresholds() {
         let texture = Texture {
+            mipmaps: Default::default(),
             width: 7,
             height: 5,
             pixels: (0..35)
@@ -7125,6 +7763,7 @@ mod textured_rect_span_oracle_tests {
         ];
         for (width, height) in [(32, 3), (7, 5)] {
             let texture = Texture {
+                mipmaps: Default::default(),
                 width,
                 height,
                 pixels: (0..width * height)

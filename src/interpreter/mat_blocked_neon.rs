@@ -1,43 +1,28 @@
 //! Cache-blocked FP64 matrix multiplication for AArch64.
 
+use super::{pack_right, valid_product, Matrix, DEPTH_PANEL};
 use std::arch::aarch64::{float64x2_t, vaddq_f64, vdupq_n_f64, vld1q_f64, vmulq_f64, vst1q_f64};
 use std::sync::Mutex;
 
 const COLUMN_PANEL: usize = 128;
-const DEPTH_PANEL: usize = 128;
 const ROWS_PER_JOB: usize = 32;
 const MICRO_ROWS: usize = 4;
 const MICRO_COLUMNS: usize = 8;
 const COLUMN_VECTORS: usize = MICRO_COLUMNS / 2;
 
 /// Returns false with the output untouched if the caller must use the scalar path.
-pub(crate) fn try_multiply(
-    a: &[f64],
-    b: &[f64],
-    out: &mut [f64],
-    m: usize,
-    k: usize,
-    n: usize,
-    threads: usize,
-) -> bool {
-    if m == 0
-        || k == 0
-        || n == 0
-        || m.checked_mul(k) != Some(a.len())
-        || k.checked_mul(n) != Some(b.len())
-        || m.checked_mul(n) != Some(out.len())
-        || !std::arch::is_aarch64_feature_detected!("neon")
-    {
+pub(crate) fn try_multiply(a: Matrix<'_>, b: Matrix<'_>, out: &mut [f64], threads: usize) -> bool {
+    if !valid_product(a, b, out) || !std::arch::is_aarch64_feature_detected!("neon") {
         return false;
     }
-
-    let Some(packed) = pack_right(b, k, n) else {
+    let (m, k, n) = (a.rows, a.cols, b.cols);
+    let workers = threads.max(1).min(m.div_ceil(MICRO_ROWS));
+    let Some(packed) = pack_right::<COLUMN_PANEL, MICRO_COLUMNS>(b, workers) else {
         return false;
     };
-    let workers = threads.max(1).min(m.div_ceil(MICRO_ROWS));
     if workers == 1 {
         // SAFETY: NEON and all operand dimensions were validated above.
-        unsafe { compute(a, &packed, out, m, k, n) };
+        unsafe { compute(a, &packed, out, n) };
         return true;
     }
 
@@ -53,9 +38,10 @@ pub(crate) fn try_multiply(
             return;
         };
         let rows = output.len() / n;
-        let start = index * job_rows * k;
+        let start = index * job_rows;
+        let left = a.block(start..start + rows, 0..k);
         // SAFETY: NEON was validated and each job owns its complete output rows.
-        unsafe { compute(&a[start..start + rows * k], &packed, output, rows, k, n) };
+        unsafe { compute(left, &packed, output, n) };
     };
 
     std::thread::scope(|scope| {
@@ -77,28 +63,10 @@ pub(crate) fn try_multiply(
     })
 }
 
-fn pack_right(right: &[f64], k: usize, n: usize) -> Option<Vec<f64>> {
-    let mut packed = Vec::new();
-    packed.try_reserve_exact(right.len()).ok()?;
-    for column in (0..n).step_by(COLUMN_PANEL) {
-        let columns = COLUMN_PANEL.min(n - column);
-        for depth in (0..k).step_by(DEPTH_PANEL) {
-            let depth_len = DEPTH_PANEL.min(k - depth);
-            for tile_column in (0..columns).step_by(MICRO_COLUMNS) {
-                let width = MICRO_COLUMNS.min(columns - tile_column);
-                for inner in depth..depth + depth_len {
-                    let start = inner * n + column + tile_column;
-                    packed.extend_from_slice(&right[start..start + width]);
-                }
-            }
-        }
-    }
-    Some(packed)
-}
-
-/// A and output contain exactly `rows` complete rows, and right is packed as above.
+/// The input is a validated strided view and the output has n columns.
 #[target_feature(enable = "neon")]
-unsafe fn compute(a: &[f64], right: &[f64], out: &mut [f64], rows: usize, k: usize, n: usize) {
+unsafe fn compute(a: Matrix<'_>, right: &[f64], out: &mut [f64], n: usize) {
+    let (rows, k) = (a.rows, a.cols);
     for column in (0..n).step_by(COLUMN_PANEL) {
         let columns = COLUMN_PANEL.min(n - column);
         for depth in (0..k).step_by(DEPTH_PANEL) {
@@ -112,7 +80,7 @@ unsafe fn compute(a: &[f64], right: &[f64], out: &mut [f64], rows: usize, k: usi
                 let output_column = column + tile_column;
                 for row in (0..rows).step_by(MICRO_ROWS) {
                     let tile_rows = MICRO_ROWS.min(rows - row);
-                    let left_start = row * k + depth;
+                    let left_start = row * a.stride + depth;
                     let out_start = row * n + output_column;
                     if tile_rows == MICRO_ROWS && width == MICRO_COLUMNS {
                         // SAFETY: This branch has four complete rows and eight
@@ -120,20 +88,20 @@ unsafe fn compute(a: &[f64], right: &[f64], out: &mut [f64], rows: usize, k: usi
                         // coefficients cross the end of their validated rows.
                         unsafe {
                             multiply_tile(
-                                a.as_ptr().add(left_start),
+                                a.data.as_ptr().add(left_start),
                                 packed_tile,
                                 out.as_mut_ptr().add(out_start),
-                                k,
+                                a.stride,
                                 n,
                                 first_depth,
                             )
                         };
                     } else {
                         for tile_row in 0..tile_rows {
-                            let left_start = left_start + tile_row * k;
+                            let left_start = left_start + tile_row * a.stride;
                             let out_start = out_start + tile_row * n;
                             multiply_partial_row(
-                                &a[left_start..left_start + depth_len],
+                                &a.data[left_start..left_start + depth_len],
                                 packed_tile,
                                 &mut out[out_start..out_start + width],
                                 first_depth,

@@ -262,6 +262,7 @@ version = "0.3.9"
 features = [
     "winuser",
     "wingdi",
+    "dwmapi",
     "libloaderapi",
     "errhandlingapi",
     "fileapi",

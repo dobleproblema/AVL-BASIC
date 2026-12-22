@@ -19,6 +19,112 @@ fn headless() -> Interpreter {
     interpreter
 }
 
+#[test]
+fn texture_cache_follows_individual_cells_and_bulk_replacements() {
+    let mut vm = headless();
+    let load = |vm: &mut Interpreter, name: &str| {
+        vm.decode_texture(&compile_texture_source(name).unwrap(), false)
+            .unwrap()
+            .texture
+    };
+    vm.process_immediate("DIM Pic$(2):MAT Pic$=T$").unwrap();
+    let first = load(&mut vm, "Pic$(0)");
+    let second = load(&mut vm, "Pic$(1)");
+    vm.process_immediate(r#"Pic$(1)="1x1:0000ff""#).unwrap();
+    assert!(Rc::ptr_eq(&first, &load(&mut vm, "Pic$(0,0)")));
+    assert!(!Rc::ptr_eq(&second, &load(&mut vm, "Pic$(1)")));
+    vm.process_immediate("MAT Pic$(0:0)=Pic$(1:1)").unwrap();
+    vm.process_immediate("TRECTANGLE Pic$(0),0,0,5,5").unwrap();
+    assert_eq!(vm.graphics.test(1., 1.), 0xff);
+    vm.process_immediate("MAT Pic$=T$:TRECTANGLE Pic$(0),0,0,5,5")
+        .unwrap();
+    assert_eq!(vm.graphics.test(1., 1.), 0xc08040);
+    load(&mut vm, "Pic$(1)");
+    vm.process_immediate("REDIM Pic$(0):REDIM Pic$(1):TRECTANGLE Pic$(0),0,0,5,5")
+        .unwrap();
+    assert_eq!(vm.graphics.test(1., 1.), 0xc08040);
+    assert_eq!(
+        vm.process_immediate("TRECTANGLE Pic$(1),0,0,5,5")
+            .unwrap_err()
+            .code,
+        ErrorCode::InvalidValue
+    );
+}
+
+#[test]
+fn scalar_images_follow_local_bindings_and_in_place_edits() {
+    let mut vm = headless();
+    vm.program
+        .load_text(
+            r#"10 T$="1x1:ff0000":TRECTANGLE T$,0,0,5,5
+20 CALL DrawTile("1x1:0000ff")
+30 TRECTANGLE T$,10,0,15,5
+40 MID$(T$,5,6)="00ff00":TRECTANGLE T$,15,0,20,5:END
+100 DEF SUB DrawTile(T$)
+110 TRECTANGLE T$,5,0,10,5
+120 SUBEND"#,
+        )
+        .unwrap();
+    vm.run_loaded().unwrap();
+    assert_eq!(
+        [2., 7., 12., 17.].map(|x| vm.graphics.test(x, 2.)),
+        [0xff0000, 0x0000ff, 0xff0000, 0x00ff00]
+    );
+}
+
+#[test]
+fn array_texture_shares_rgba_but_keeps_mesh_cutout_separate() {
+    let mut vm = headless();
+    vm.process_immediate("DIM Pic$(2,1,1)").unwrap();
+    let expr = compile_texture_source("Pic$(1,0,1)").unwrap();
+    for mesh_first in [true, false] {
+        vm.process_immediate(r#"Pic$(1,0,1)="1x1@RGBA:ff00007f""#)
+            .unwrap();
+        let first = vm.decode_texture(&expr, mesh_first).unwrap();
+        let second = vm.decode_texture(&expr, !mesh_first).unwrap();
+        assert!(first.is_rgba());
+        assert!(Rc::ptr_eq(&first.texture, &second.texture));
+        assert!(first.mesh().1);
+        assert!(std::ptr::eq(first.mesh().0, second.mesh().0));
+        vm.process_immediate("CLG:TRECTANGLE Pic$(1,0,1),0,0,5,5")
+            .unwrap();
+        assert_eq!(vm.graphics.test(1., 1.), 0x7f0000);
+    }
+    vm.process_immediate("Pic$(1,0,1)=T$").unwrap();
+    assert!(!vm.decode_texture(&expr, false).unwrap().is_rgba());
+}
+
+#[test]
+fn texture_cache_uses_the_bound_array_and_evaluates_indexes_once() {
+    let mut vm = headless();
+    vm.program
+        .load_text(
+            r#"10 DIM Pic$(1):Pic$(1)="1x1:ff0000":N=0
+20 TRECTANGLE Pic$(FNIndex()),0,0,5,5
+30 CALL Paint(Pic$)
+40 TRECTANGLE Pic$(1),10,0,15,5
+50 CALL Temp("1x1:009900",15):CALL Temp("1x1:abcdef",20)
+60 PRINT N;IMGWIDTH(Pic$(FNIndex()));N:END
+100 DEF FNIndex()
+110 N=N+1:FNIndex=1
+120 FNEND
+200 DEF SUB Paint(A$)
+210 A$(1)="1x1:0000ff":TRECTANGLE A$(1),5,0,10,5
+220 SUBEND
+300 DEF SUB Temp(Tint$,X)
+310 LOCAL Pic$(1)
+320 Pic$(1)=Tint$:TRECTANGLE Pic$(1),X,0,X+5,5
+330 SUBEND"#,
+        )
+        .unwrap();
+    vm.run_loaded().unwrap();
+    assert_eq!(vm.take_output(), " 1  1  2\n");
+    assert_eq!(
+        [2., 7., 12., 17., 22.].map(|x| vm.graphics.test(x, 2.)),
+        [0xff0000, 0x0000ff, 0x0000ff, 0x009900, 0xabcdef]
+    );
+}
+
 fn execute_cached(interpreter: &mut Interpreter, command: &CachedCommand) -> BasicResult<()> {
     match command {
         CachedCommand::TexturedTriangle(compiled) => {

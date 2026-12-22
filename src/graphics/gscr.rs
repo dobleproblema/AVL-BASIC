@@ -87,6 +87,13 @@ impl<'a> Image<'a> {
         Ok(pixels)
     }
 
+    pub(super) fn validate_hex(&self) -> BasicResult<()> {
+        if !self.data.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(invalid_image());
+        }
+        Ok(())
+    }
+
     pub(super) fn crop(
         &self,
         x: usize,
@@ -105,9 +112,7 @@ impl<'a> Image<'a> {
             .checked_add(height)
             .filter(|bottom| *bottom <= self.height)
             .ok_or_else(invalid_rect)?;
-        if !self.data.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Err(invalid_image());
-        }
+        self.validate_hex()?;
 
         // The source length and crop bounds prove these byte offsets fit.
         // Copy each selected row directly from the encoded source.

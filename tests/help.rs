@@ -1,6 +1,37 @@
 use avl_basic::{ErrorCode, Interpreter};
 
 #[test]
+fn help_describes_matrix_colors_and_graphics_string_dimensions() {
+    let mut vm = Interpreter::new();
+    for (topic, usage, detail) in [
+        (
+            "mat plot",
+            "MAT PLOT A,palette,x,y,width,height[,low,high]",
+            "MAT BASE",
+        ),
+        (
+            "imgwidth",
+            "IMGWIDTH(graphics$)",
+            "width of the image in pixels",
+        ),
+        (
+            "imgheight",
+            "IMGHEIGHT(graphics$)",
+            "height of the image in pixels",
+        ),
+    ] {
+        vm.process_immediate(&format!("HELP {topic}")).unwrap();
+        let output = vm
+            .take_output()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(output.starts_with(usage), "{output}");
+        assert!(output.contains(detail), "{output}");
+    }
+}
+
+#[test]
 fn help_describes_mat_print_modifiers_between_arrays() {
     let mut interpreter = Interpreter::new();
     for (topic, detail) in [
@@ -31,6 +62,34 @@ fn help_exposes_hadamard_symbol_without_word_aliases() {
         assert!(interpreter
             .take_output()
             .starts_with(&format!("No HELP entry for {alias}\n")));
+    }
+}
+
+#[test]
+fn help_describes_three_independent_screen_filters() {
+    let mut interpreter = Interpreter::new();
+    for (name, example) in [
+        ("ANTIALIAS", "DRAW"),
+        ("BILINEAR", "TQUAD"),
+        ("MIPMAP", "SCREEN BILINEAR"),
+    ] {
+        interpreter
+            .process_immediate(&format!("HELP SCREEN {name}"))
+            .unwrap();
+        let text = interpreter
+            .take_output()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            text.starts_with(&format!("SCREEN {name} ON SCREEN {name} OFF")),
+            "{text}"
+        );
+        assert!(text.contains("default") && text.contains(example), "{text}");
+        assert!(
+            text.contains("SCREEN CLOSE") && text.contains("RUN"),
+            "{text}"
+        );
     }
 }
 

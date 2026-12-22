@@ -24,6 +24,7 @@ use winapi::{
         ntdef, windef,
     },
     um::{
+        dwmapi::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED},
         errhandlingapi,
         fileapi::GetFullPathNameW,
         libloaderapi, wingdi,
@@ -563,6 +564,17 @@ impl HasDisplayHandle for Window {
     }
 }
 
+// This affects only the supplied HWND. If composition is unavailable,
+// opening or destroying the native window must still work as usual.
+unsafe fn set_transitions_disabled(hwnd: windef::HWND, disabled: minwindef::BOOL) -> bool {
+    DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_TRANSITIONS_FORCEDISABLED,
+        (&disabled as *const minwindef::BOOL).cast(),
+        std::mem::size_of_val(&disabled) as u32,
+    ) >= 0
+}
+
 impl Window {
     fn open_window(
         name: &str,
@@ -670,8 +682,14 @@ impl Window {
             None
         } else {
             unsafe {
+                // DWM scales thin strokes while the window opens. Suppress that
+                // animation only for the first show, not for minimize/restore.
+                let suppressed = set_transitions_disabled(handle, minwindef::TRUE);
                 winuser::ShowWindow(handle, winuser::SW_NORMAL);
                 winuser::UpdateWindow(handle);
+                if suppressed {
+                    set_transitions_disabled(handle, minwindef::FALSE);
+                }
             }
             Some((handle, hinstance))
         }
@@ -1510,6 +1528,11 @@ impl Drop for Window {
             // to `DefWindowProcW` instead of dereferencing freed state.
             set_window_long(self.hwnd, 0);
             winuser::ReleaseDC(self.hwnd, self.dc);
+            // MODE may immediately replace this window at the same position.
+            // Its fade-out would cover the new frame. Keep normal WM_CLOSE.
+            if self.is_open {
+                set_transitions_disabled(self.hwnd, minwindef::TRUE);
+            }
             winuser::DestroyWindow(self.hwnd);
         }
     }

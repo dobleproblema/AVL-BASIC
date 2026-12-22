@@ -1,9 +1,21 @@
-use super::FastHashMap;
+use super::{
+    BasicError, BasicResult, CachedTexture, ErrorCode, FastHashMap, Graphics, SpriteImage,
+};
+
+// Keep image metadata attached to the value. Rebinding a parameter, restoring
+// a LOCAL or editing a variable in the debugger all use the same write paths.
+#[derive(Debug, Default)]
+struct CachedImage {
+    dimensions: Option<(usize, usize)>,
+    texture: Option<CachedTexture>,
+    sprite: Option<SpriteImage>,
+}
 
 #[derive(Debug)]
 struct StringVariable {
     text: String,
     ascii: Option<bool>,
+    image: Option<Box<CachedImage>>,
 }
 
 impl StringVariable {
@@ -24,14 +36,59 @@ impl StringVariables {
 
     pub(super) fn get_mut(&mut self, name: &str) -> Option<&mut String> {
         let slot = self.slots.get_mut(name)?;
-        // Any caller borrowing the text mutably may change its encoding class.
+        // A mutable borrow may change the encoding class or any image data.
         slot.ascii = None;
+        slot.image = None;
         Some(&mut slot.text)
     }
 
     pub(super) fn insert(&mut self, name: String, text: String) {
-        self.slots
-            .insert(name, StringVariable { text, ascii: None });
+        self.slots.insert(
+            name,
+            StringVariable {
+                text,
+                ascii: None,
+                image: None,
+            },
+        );
+    }
+
+    fn image_source(&mut self, name: &str) -> BasicResult<(&str, &mut CachedImage)> {
+        let slot = self
+            .slots
+            .get_mut(name)
+            .ok_or_else(|| BasicError::new(ErrorCode::InvalidValue))?;
+        Ok((&slot.text, slot.image.get_or_insert_with(Default::default)))
+    }
+
+    pub(super) fn image_dimensions(&mut self, name: &str) -> BasicResult<(usize, usize)> {
+        let (text, image) = self.image_source(name)?;
+        if let Some(size) = image.dimensions {
+            return Ok(size);
+        }
+        let size = Graphics::image_dimensions(text)?;
+        image.dimensions = Some(size);
+        Ok(size)
+    }
+
+    pub(super) fn texture(&mut self, name: &str) -> BasicResult<CachedTexture> {
+        let (text, image) = self.image_source(name)?;
+        if let Some(cached) = &image.texture {
+            return Ok(cached.clone());
+        }
+        let cached = CachedTexture::decode(text)?;
+        image.texture = Some(cached.clone());
+        Ok(cached)
+    }
+
+    pub(super) fn sprite(&mut self, name: &str) -> BasicResult<SpriteImage> {
+        let (text, image) = self.image_source(name)?;
+        if let Some(sprite) = &image.sprite {
+            return Ok(sprite.clone());
+        }
+        let sprite = SpriteImage::decode(text)?;
+        image.sprite = Some(sprite.clone());
+        Ok(sprite)
     }
 
     pub(super) fn remove(&mut self, name: &str) {
@@ -99,6 +156,7 @@ impl StringVariables {
         if start >= slot.text.len() || count == Some(0) || replacement.is_empty() {
             return;
         }
+        slot.image = None;
         if slot.is_ascii() && replacement.is_ascii() {
             let n = count
                 .unwrap_or(usize::MAX)

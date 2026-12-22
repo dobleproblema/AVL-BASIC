@@ -28,6 +28,56 @@ fn screen_rejects_gpu_switches_and_accepts_an_image_named_gpu() {
 }
 
 #[test]
+fn screen_filters_are_independent_contextual_and_reset_on_close_and_run() {
+    let mut vm = headless_interpreter();
+    let switches = |vm: &Interpreter| {
+        let g = &vm.graphics;
+        [g.antialias, g.filters.bilinear, g.filters.mipmap]
+    };
+    assert_eq!(switches(&vm), [false; 3]);
+    vm.process_immediate("PLOT 10,20,7").unwrap();
+    let before = vm.graphics.buffer().to_vec();
+    vm.process_immediate("screen antialias on:SCREEN BILINEAR ON:SCREEN MIPMAP ON")
+        .unwrap();
+    assert_eq!(switches(&vm), [true; 3]);
+    vm.process_immediate("SCREEN BILINEAR OFF:SCREEN").unwrap();
+    assert_eq!(switches(&vm), [true, false, true]);
+    assert_eq!(vm.graphics.buffer(), before);
+    vm.process_immediate("MODE 800:CLG OFFSCREEN").unwrap();
+    assert_eq!(switches(&vm), [true, false, true]);
+    for name in ["ANTIALIAS", "BILINEAR", "MIPMAP"] {
+        for arg in ["", "1", "ON OFF", "OFF,1", "BAD"] {
+            let cmd = format!("SCREEN {name} {arg}");
+            let err = vm.process_immediate(&cmd).expect_err(&cmd);
+            assert_eq!(err.code, ErrorCode::ArgumentMismatch, "{cmd}");
+            if arg == "BAD" {
+                assert_eq!(
+                    err.display_for_basic(),
+                    format!("SCREEN {name} expects ON or OFF.")
+                );
+            }
+            assert_eq!(switches(&vm), [true, false, true]);
+        }
+    }
+    vm.process_immediate("SCREEN CLOSE").unwrap();
+    assert_eq!(switches(&vm), [false; 3]);
+    vm.process_immediate("SCREEN MIPMAP ON").unwrap();
+    vm.program
+        .load_text(
+            "10 ANTIALIAS=1:BILINEAR=2:MIPMAP=3\n\
+         20 IF ANTIALIAS THEN SCREEN ANTIALIAS ON ELSE SCREEN ANTIALIAS OFF\n\
+         30 PLOT 10,20,1:BILINEAR$=SCREEN$:CLG OFFSCREEN:SCREEN BILINEAR$\n\
+         40 ANTIALIAS$=BILINEAR$:SCREEN ANTIALIAS$:MIPMAP$=BILINEAR$:SCREEN MIPMAP$\n\
+         50 SCREEN BILINEAR ON:S=ANTIALIAS+BILINEAR+MIPMAP:END",
+        )
+        .unwrap();
+    vm.run_loaded().unwrap();
+    assert_eq!(switches(&vm), [true, true, false]);
+    assert_eq!(vm.numeric_variables.get("S"), Some(&6.0));
+    assert_eq!(vm.graphics.test(10., 20.), 0xffffff);
+}
+
+#[test]
 fn sync_preserves_canvas_and_survives_resets_until_close() {
     let mut interpreter = headless_interpreter();
     assert!(!interpreter.graphics_sync_enabled);
