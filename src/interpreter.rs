@@ -12976,6 +12976,12 @@ impl Interpreter {
     fn create_graphics_window(&mut self) -> BasicResult<()> {
         self.discard_graphics_window_preserving_presentation();
         let mut window = GraphicsWindow::new(&self.graphics)?;
+        // The first blit pumps native events. A close during that blit can
+        // already have destroyed the window and its cursor controller.
+        if !window.is_open() {
+            self.mark_graphics_window_user_closed();
+            return Ok(());
+        }
         window.set_mouse_cursor_visible(self.graphics_mouse_cursor_visible)?;
         if let Some(position) = self.graphics_window_position {
             window.restore_position(position)?;
